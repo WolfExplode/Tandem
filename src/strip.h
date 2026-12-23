@@ -63,7 +63,22 @@ vector<int> Picked(Pane& p, int k) {  // the tabs a command on tab k is about
     if (r.empty()) r.push_back(k);
     return r;
 }
-void Unpick() { for (auto& p : P) for (auto& t : p.tabs) t->picked = false; }
+void Unpick() { for (auto& p : P) for (auto& t : p.tabs) t->picked = t->pickFrom = false; }
+void PickTab(Pane& p, int k) {  // Ctrl+click: adds or takes away one tab
+    if (std::none_of(p.tabs.begin(), p.tabs.end(), [](auto& t) { return t->picked; })) p.t().picked = true;
+    p.tabs[k]->picked = !p.tabs[k]->picked;
+    for (auto& t : p.tabs) t->pickFrom = false;
+    p.tabs[k]->pickFrom = true;
+    Redraw();
+}
+void PickTabsTo(Pane& p, int k) {  // Shift+click: every tab from where the selection starts to this one, except those folded away
+    int from = p.cur;
+    for (int i = 0; i < (int)p.tabs.size(); i++) if (p.tabs[i]->pickFrom) from = i;
+    Unpick();
+    p.tabs[from]->pickFrom = true;
+    for (int i = std::min(from, k); i <= std::max(from, k); i++) p.tabs[i]->picked = !TabHidden(*p.tabs[i]);
+    Redraw();
+}
 void AddToGroup(Pane& p, const vector<int>& tabs, int id) {
     Reorder(p, [&] {
         vector<std::unique_ptr<Tab>> take;
@@ -385,7 +400,8 @@ void PaintStrip(HDC dc, int pi) {
         if (g && !g->name.empty()) tip += L"\nGroup: " + g->name;
         AddZone(r, tip, [pi, k](bool ctrl) {
             act = pi;
-            if (ctrl) { Pane& p = P[pi]; if (std::none_of(p.tabs.begin(), p.tabs.end(), [](auto& t) { return t->picked; })) p.t().picked = true; p.tabs[k]->picked = !p.tabs[k]->picked; Redraw(); return; }
+            if (clickShift) { PickTabsTo(P[pi], k); return; }
+            if (ctrl) { PickTab(P[pi], k); return; }
             Unpick(); SetTab(P[pi], k); SetFocus(P[pi].list);
         }, [pi, k](POINT q) { TabMenu(pi, k, q); }, [pi, k] { CloseTab(P[pi], k); });
         if (shut) {

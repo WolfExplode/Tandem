@@ -28,6 +28,18 @@ const dirs = ['a', 'b', 'c', 'd', 'e'].map(n => R + '\\' + n);
     app.pane.go(dirs[0]); app.act('newtab'); await settle(); ok('Ctrl+T opens at the end in no group', app.pane.tabs.length === 6 && !app.pane.tabs[5].group && app.pane.tabs[5].current, tabs());
     app.act('closetab'); await settle(); app.act('reopen'); await settle(); ok('a closed tab comes back', app.pane.tabs.length === 6, tabs()); app.act('closetab'); await settle();
   });
+  await step('selecting tabs', async () => {
+    app.pane.tabs = dirs.map((p, i) => ({ path: p, current: i === 1 })); await settle();
+    const click = (i, keys) => { const m = mid(where().tabs[0][i]); app.test('mouse', ...m, ...m, false, false, keys); }, picked = () => where().strip[0].filter(s => s.picked).map(s => s.tab).join();
+    click(3, 4); ok('Shift+click selects the tabs in between', picked() === '1,2,3' && app.pane.path === dirs[1], [picked(), app.pane.path]);
+    click(0, 4); ok('another Shift+click selects from the same tab', picked() === '0,1', picked());
+    click(3, 8); ok('Ctrl+click adds a tab', picked() === '0,1,3', picked());
+    click(4, 4); ok('Shift+click goes on from the Ctrl+clicked tab', picked() === '3,4', picked());
+    click(2, 0); await settle(); ok('a plain click selects none', picked() === '' && app.pane.path === dirs[2], picked());
+    click(4, 4); ok('and Shift+click starts from the clicked tab', picked() === '2,3,4', picked()); click(0, 0); await settle();
+    const g = app.test('group', 'new', [1, 2], 'Fold'); app.test('group', 'fold', g[0].id, true); await settle();
+    click(3, 4); ok('tabs folded away are left out', picked() === '0,3', picked()); click(0, 0); await settle();
+  });
   await step('dragging tabs', async () => {
     app.pane.tabs = dirs.map((p, i) => ({ path: p, current: i === 0 })); await settle(); const id = app.test('group', 'new', [1, 2], 'Work')[0].id; await settle();
     let s = where().strip[0]; const at = n => s.filter(x => x.tab === n)[0].r;  // a [Work b c] d e

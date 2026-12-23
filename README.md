@@ -2,7 +2,7 @@
 
 A small, script-friendly two-pane file explorer for Windows. The core browses files; other features are JavaScript addons. Its details pane edits tags, ratings, covers and dates in place, for one file or many.
 
-- **Tabs** in both panes, in named, colored groups that fold away, move together and can be kept on a toolbar.
+- **Tabs** in both panes, in named, colored groups that fold away, move together and can be kept on a toolbar. Shift+click selects a run of tabs and Ctrl+click adds one, then right-click to group, color, move or close the others.
 - **Toolbars** you arrange yourself: drag folders, files and programs onto them, or right-click and choose Customize for every command, drop-down buttons, your own programs, names and icons. Coming from Directory Opus? Tools > Windows > Bring over Directory Opus copies its toolbar, favorites and icons.
 - **History** of the folders you opened, by day and searchable (Ctrl+Shift+H).
 - **Flat view** of everything inside a folder, filling in as it reads (Ctrl+B).

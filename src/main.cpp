@@ -36,7 +36,8 @@ struct Tab {
     int wantScroll = -1;
     bool visits = false;          // the results are the history
     int group = 0;                // id of the tab group it is in
-    bool picked = false;          // Ctrl+clicked together with others
+    bool picked = false;          // selected together with others by Ctrl+click or Shift+click
+    bool pickFrom = false;        // where a Shift+click selects from; without one, it is the tab on show
     wstring name;                 // a name the user gave the tab
     COLORREF color = CLR_INVALID;
     Flat flat = Flat::Off;
@@ -115,7 +116,7 @@ wstring dataDir, addonDir, toastText;
 J storeJ = J::Object(), viewsJ = J::Object(), offJ = J::Array();
 vector<Zone> zones;
 int hotZone = -1, holdZone = -1;
-bool holdFired = false;
+bool holdFired = false, clickShift = false;  // clickShift: Shift was held for the click being handled
 vector<Column> cols;
 vector<Button> buttons;
 vector<Command> commands;
@@ -3070,14 +3071,14 @@ J Host(const wstring& op, const J& a) {
         SendMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON, from);
         SendMessageW(h, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM((a.at(0).i() + a.at(2).i()) / 2, (a.at(1).i() + a.at(3).i()) / 2));
         SendMessageW(h, WM_MOUSEMOVE, MK_LBUTTON, to);
-        if (!a.at(5).b()) SendMessageW(h, WM_LBUTTONUP, 0, to);  // a sixth value keeps holding
+        if (!a.at(5).b()) SendMessageW(h, WM_LBUTTONUP, a.at(6).i(), to);  // a sixth value keeps holding; a seventh is the keys held (4 Shift, 8 Ctrl)
     } else if (testMode && op == L"test.where") {
         J r;
         auto rc = [](RECT q) { return J::Array().push((int)q.left).push((int)q.top).push((int)q.right).push((int)q.bottom); };
         J ts = J::Array(), hs = J::Array();
         for (auto& p : P) { J x = J::Array(); for (auto& q : p.tabRects) x.push(rc(q)); ts.push(x); }
         J ss = J::Array(), bs = J::Array();
-        for (auto& p : P) { J x = J::Array(); for (auto& q : p.strip) { J y; x.push(y.set(L"r", rc(q.r)).set(L"tab", q.tab).set(L"group", q.group)); } ss.push(x); }
+        for (auto& p : P) { J x = J::Array(); for (auto& q : p.strip) { J y; x.push(y.set(L"r", rc(q.r)).set(L"tab", q.tab).set(L"group", q.group).set(L"picked", J(q.tab >= 0 && q.tab < (int)p.tabs.size() && p.tabs[q.tab]->picked))); } ss.push(x); }
         for (auto& b : barSlots) { J y; bs.push(y.set(L"r", rc(b.r)).set(L"bar", b.bar).set(L"item", b.item).set(L"label", FaceOf(barsJ.a[b.bar][L"items"].at(b.item)).label)); }
         J zs = J::Array();
         for (auto& z : zones) if (!z.drop.empty()) { J y; zs.push(y.set(L"r", rc(z.r)).set(L"path", z.drop)); }
@@ -3321,7 +3322,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (now - lastBlank < GetDoubleClickTime()) { lastBlank = 0; act = i; NewTab(P[i], P[i].t().path); } else lastBlank = now;
             break;
         }
-        if (!holdFired && z >= 0 && z == holdZone && zones[z].click) { auto f = zones[z].click; f(w & MK_CONTROL); }
+        if (!holdFired && z >= 0 && z == holdZone && zones[z].click) { auto f = zones[z].click; clickShift = w & MK_SHIFT; f(w & MK_CONTROL); clickShift = false; }
         holdZone = -1;
         return 0;
     }
