@@ -159,7 +159,8 @@ void Press(const J& item, RECT r, bool ctrl, bool middle) {
     wstring t = it[L"type"].str(), id = it[L"id"].str();
     POINT at{ r.left, r.bottom };
     if (r.right) ClientToScreen(wnd, &at); else GetCursorPos(&at);
-    if (t == L"act") Do(id);
+    if (t == L"act" && id == L"shell") OpenShell(L"", L"", ctrl);
+    else if (t == L"act") Do(id);
     else if (t == L"menu") Popup(id.c_str(), at);
     else if (t == L"path") OpenPlace(it[L"path"].str(), ctrl || middle);
     else if (t == L"folder") ListMenu(it, at);
@@ -167,27 +168,6 @@ void Press(const J& item, RECT r, bool ctrl, bool middle) {
     else if (t == L"run") RunButton(it);
     else if (t == L"command") { for (auto c : vector<Command>(commands)) if (c.title.substr(0, c.title.find(L'\t')) == id && js) { js->Call(c.cb, J::Array()); return; } Toast(L"The addon with \"" + id + L"\" is not on"); }
     else if (t == L"button") { for (auto b : vector<Button>(buttons)) if (b.label == id && js) { js->Call(ctrl && b.ctrl ? b.ctrl : b.cb, J::Array()); return; } Toast(L"The addon with \"" + id + L"\" is not on"); }
-}
-int MarksBar() {  // the bar new bookmarks go to
-    for (int i = 0; i < (int)barsJ.a.size(); i++) if (barsJ.a[i][L"name"].str() == L"Bookmarks") return i;
-    for (int i = (int)barsJ.a.size() - 1; i >= 0; i--) if (BarH(barsJ.a[i])) return i;
-    J b;
-    barsJ.push(b.set(L"name", L"Bookmarks").set(L"items", J::Array()));
-    return (int)barsJ.a.size() - 1;
-}
-void AddItem(const J& it) {
-    J was = barsJ;
-    int b = MarksBar();
-    barsJ.a[b].set(L"off", J(false));
-    Items(barsJ.a[b]).push_back(it);
-    BarsChanged(was);
-    Toast(L"Added to " + barsJ.a[b][L"name"].str(L"the toolbar"));
-}
-void AddMark(const wstring& path) { AddItem(PathBtn(path)); }
-void SaveGroupMark(Pane& p, const TabGroup& g) {
-    J it, ts = J::Array();
-    for (auto& t : p.tabs) if (t->group == g.id) { J x = TabJ(*t); std::erase_if(x.o, [](auto& k) { return k.first == L"group"; }); ts.push(x); }
-    AddItem(it.set(L"type", L"tabs").set(L"name", g.name.empty() ? L"Tabs" : g.name).set(L"color", ColorText(g.color)).set(L"tabs", ts));
 }
 
 // ---------- dragging ----------
@@ -348,15 +328,15 @@ void BarMenu(int bar, int item, POINT q) {
             add(show, 12, L"Icon and name", s == L"both" ? MF_CHECKED : 0); add(show, 13, L"Icon only", s == L"icon" ? MF_CHECKED : 0); add(show, 14, L"Name only", s == L"text" ? MF_CHECKED : 0);
             AppendMenuW(m, MF_POPUP, (UINT_PTR)show, L"Show");
         }
-        add(m, 15, L"Remove from the toolbar");
-        sep();
+        k.sep();
     }
-    add(m, 20, L"Bookmark this folder", A().t().path.empty() ? MF_GRAYED : 0); add(m, 21, L"New drop-down button\u2026"); add(m, 22, L"New program button\u2026");
+    add(m, 21, L"New drop-down button\u2026"); add(m, 22, L"New program button\u2026");
     sep();
     add(m, 23, L"Customize\u2026", customizing ? MF_CHECKED : 0);
     ToolbarsSubmenu(bars);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)bars, L"Toolbars");
     add(m, 24, L"Lock the toolbars", setJ[L"lockBars"].b() ? MF_CHECKED : 0); add(m, 25, L"Large buttons", barsJ.a[bar][L"big"].b() ? MF_CHECKED : 0); add(m, 26, L"Hide this toolbar");
+    if (item >= 0) { sep(); add(m, 15, L"Remove from the toolbar"); }
     int c = ShowMenu(m, q, true);
     DestroyMenu(m);
     J was = barsJ;
@@ -366,7 +346,6 @@ void BarMenu(int bar, int item, POINT q) {
     else if (c == 11) EditButton(bar, item, 2);
     else if (c >= 12 && c <= 14) { Items(barsJ.a[bar])[item].set(L"show", c == 12 ? L"both" : c == 13 ? L"icon" : L"text"); BarsChanged(was); }
     else if (c == 15) { auto& v = Items(barsJ.a[bar]); v.erase(v.begin() + item); selItem = -1; BarsChanged(was); }
-    else if (c == 20) put(PathBtn(A().t().path));
     else if (c == 21) { wstring n = L"Folders"; J x; if (Ask(L"Name for the drop-down button", n)) put(x.set(L"type", L"folder").set(L"name", Trim(n)).set(L"items", J::Array())); }
     else if (c == 22) { wstring n = L"notepad.exe {files}"; J x; if (Ask(L"Program and what to give it: {files} {file} {folder} {other}", n) && !Trim(n).empty()) { wstring name = Leaf(n.substr(0, n.find(L' '))); put(x.set(L"type", L"run").set(L"name", name.substr(0, name.find(L'.'))).set(L"command", Trim(n))); } }
     else if (c == 23) Customize(!customizing);
@@ -520,16 +499,20 @@ void PaintBarDrag(HDC dc, RECT rc) {
         Round(dc, r, S(5), here ? C::sel : C::field, here ? C::accent : C::line);
         if (TextW(dc, s, fSmall) + S(8) < Width(r)) Text(dc, s, r, fSmall, here ? C::text : C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
+    auto hint = [&](const wstring& s, int x, int y) {
+        int w = TextW(dc, s, fUi) + S(20);
+        x = std::max(0, std::min<int>(x, rc.right - w - S(4)));
+        RECT r{ x, y, x + w, y + S(26) };
+        Round(dc, r, S(5), C::hot, C::accent);
+        Text(dc, s, r, fUi, C::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    };
+    if (tabDrop.on) hint(tabDrop.text, tabDrop.land.x + S(6), P[tabDrop.pane].tabsR.bottom + S(4));
     if (!a) return;
     if (a->bar >= 0 && a->into < 0) Round(dc, a->mark, S(1), C::accent);
     wstring s = BD.on ? BD.hint : barDrop.text;
     if (BD.on) { Face f = FaceOf(BD.item); s = f.label + (s.empty() ? L"" : L"  \u2022  " + s); }
     if (s.empty()) return;
-    int w = TextW(dc, s, fUi) + S(20), x = BD.on ? BD.at.x + S(12) : a->mark.left + S(6), y = BD.on ? BD.at.y + S(14) : a->mark.bottom + S(6);
-    x = std::max(0, std::min<int>(x, rc.right - w - S(4)));
-    RECT r{ x, y, x + w, y + S(26) };
-    Round(dc, r, S(5), C::hot, C::accent);
-    Text(dc, s, r, fUi, C::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (BD.on) hint(s, BD.at.x + S(12), BD.at.y + S(14)); else hint(s, a->mark.left + S(6), a->mark.bottom + S(6));
 }
 
 // ---------- the Customize window ----------

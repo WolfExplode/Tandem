@@ -2,16 +2,37 @@
 // each tool is a tab on its bar, one is in view at a time, and they all have the same height, edge and Hide. Included by main.cpp.
 #pragma once
 
-struct PanelField { wstring key, type; HWND h = nullptr, label = nullptr, more = nullptr; RECT box{}; bool away = false; };
+struct PanelField { wstring key, type; HWND h = nullptr, label = nullptr, more = nullptr; RECT box{}; bool away = false; wstring at, hint; bool main = false, on = false, plain = false; };  // at: its place in a panel with views
 struct RowCell { wstring key, type; HWND h = nullptr; int row = 0, w = 0; RECT box{}; bool focus = false, faint = false, quiet = false, hover = false; };
 struct PanelRows { HWND h = nullptr, tips = nullptr; vector<RowCell> c; vector<int> indent; int scroll = 0, tall = 0, hot = -1; bool busy = false; std::list<wstring> tipText; };
+struct ViewRow {
+    wstring id, text, side, icon, kind, copy;  // kind, in code: add, del, hunk, note or title
+    vector<wstring> tags;
+    vector<std::pair<wstring, COLORREF>> cells;  // columns at the right, in line with those of the other rows
+    COLORREF color = CLR_INVALID, sideColor = CLR_INVALID;
+    int tick = -1, a = 0, b = 0, m0 = 0, m1 = 0;  // tick: -1 none, 0 off, 1 on, 2 some of it. a and b are line numbers
+    bool head = false, bold = false, faint = false, sel = false;
+};
+struct PanelView {
+    wstring key, empty;
+    HWND h = nullptr;
+    double share = 1;
+    bool away = false, code = false, many = true, paths = false, more = false, hotTick = false;
+    vector<ViewRow> r;
+    vector<std::pair<wstring, wstring>> pics;
+    vector<int> cols;  // how wide the cells are
+    int top = 0, left = 0, wide = 0, focus = -1, anchor = -1, hot = -1, digits = 0, ticks = 0, charW = 8;
+    RECT box{};
+};
 struct ToolPanel {
     HWND h = nullptr, pre = nullptr;
     wstring title, status, owner;  // the owner is the addon that opened it
     vector<PanelField> f;
     vector<HWND> btns;
     PanelRows rw;
-    int press = 0, change = 0, closed = 0, cell = 0, id = 0, tall = 0;
+    vector<std::unique_ptr<PanelView>> views;
+    RECT say{};  // where the status goes in a panel with views
+    int press = 0, change = 0, closed = 0, cell = 0, view = 0, id = 0, tall = 0, drag = -1;
     bool busy = false, wide = false;
     bool fit = true;  // may make the panel taller to show all its fields, until the edge is dragged
 };
@@ -44,11 +65,13 @@ void ShowDock(ToolPanel* t) {  // with this tool in view, or the console
     dockOn = true; dockShut = false;
     if (!t) conOpen = true;
     Layout();
+    SaveSoon();
 }
 void HideDock() {
     LeaveDock();
     dockOn = dockShut = conOpen = false;
     Layout();
+    SaveSoon();
 }
 // Its top edge was dragged to this height. Well below the smallest useful one, only the bar with the tabs stays;
 // dragging that up opens it again. "was" is the height to go back to when it is opened some other way.
@@ -60,6 +83,7 @@ void DragDock(int h, int was) {
     dockH = shut ? was : std::clamp(h, DOCK_MIN, 2000);
     if (front) front->fit = shut;
     Layout();
+    SaveSoon();
 }
 void PlaceDock(RECT r, int& bottom) {
     if (dockOn) {
@@ -72,4 +96,11 @@ void PlaceDock(RECT r, int& bottom) {
     ShowWindow(con, ConsoleUp() ? SW_SHOWNA : SW_HIDE);
     for (auto& t : tools) ShowWindow(t->h, DockUp() && t.get() == front ? SW_SHOWNA : SW_HIDE);
 }
-bool OnDockEdge(POINT q) { return dockOn && q.y >= dockBar.top && q.y < dockBar.top + S(4); }
+// The panel is dragged by its own top edge, or by that of the status bar above it. Returns how far above the panel the
+// edge under the mouse is, or -1 when there is none.
+int DockEdge(POINT q) {
+    if (!dockOn) return -1;
+    if (q.y >= dockBar.top && q.y < dockBar.top + S(4)) return 0;
+    for (int i = 0; i < 2; i++) if (RECT r = P[i].statR; (dual || i == act) && q.x >= r.left && q.x < r.right && q.y >= r.top && q.y < r.top + S(4)) return dockBar.top - r.top;
+    return -1;
+}

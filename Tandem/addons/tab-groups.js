@@ -1,5 +1,4 @@
 // Saves all the tabs of a pane, or of both panes, under a name and brings them back later.
-// To keep just one group of tabs, right-click its label and save it to the bookmarks bar instead.
 const G = 'Panes and tabs';
 const sets = () => app.store.get('groups', {});
 const pick = () => { const n = Object.keys(sets()); if (!n.length) { app.toast('No tabs saved yet'); return null; } const i = app.choose(n); return i < 0 ? null : n[i]; };

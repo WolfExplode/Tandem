@@ -67,6 +67,25 @@ bool OpenOutside(const wchar_t* verb, const wstring& file, const wstring& args =
     if (plain && Elevated() && OpenThroughExplorer(verb, file, args, dir)) return true;
     return (INT_PTR)ShellExecuteW(wnd, verb && *verb ? verb : nullptr, file.c_str(), args.empty() ? nullptr : args.c_str(), dir.empty() ? nullptr : dir.c_str(), SW_SHOWNORMAL) > 32;
 }
+// Windows starts these in its own folder whatever it is told, so the shell is asked to go to the right one.
+void OpenAdminShell(const wstring& dir, const wstring& command) {
+    int n = 0;
+    LPWSTR* v = CommandLineToArgvW(command.c_str(), &n);
+    if (!v || !n) { LocalFree(v); return; }
+    wstring exe = v[0], args, name = Lower(Leaf(exe));
+    for (int i = 1; i < n; i++) args += QuoteArg(v[i]) + L" ";
+    LocalFree(v);
+    if (name.size() > 4 && Ext(name) == L".exe") name.resize(name.size() - 4);
+    if (dir.empty()) {}
+    else if (name == L"cmd") args += L"/k pushd \"" + dir + L"\"";
+    else if (name == L"powershell" || name == L"pwsh") {
+        wstring q;
+        for (wchar_t c : dir) { q += c; if (c == L'\'' || (c >= 0x2018 && c <= 0x201B)) q += c; }  // PowerShell takes curly quotes for straight ones
+        args += L"-NoExit -Command " + QuoteArg(L"Set-Location -LiteralPath '" + q + L"'");
+    }
+    if (testMode) { Toast(L"As administrator: " + exe + L" " + args); return; }
+    if (!OpenOutside(L"runas", exe, args, dir) && GetLastError() != ERROR_CANCELLED) Toast(L"Couldn't start " + exe);
+}
 
 // ---------- starting with Windows ----------
 // An entry in the user's Run key or, to start as administrator without being asked, a task at sign-in: Windows doesn't start Run entries elevated.
@@ -161,7 +180,7 @@ void ShowMain() {
     if (IsIconic(wnd)) ShowWindow(wnd, SW_RESTORE);
     SetForegroundWindow(wnd);
 }
-bool ClosesToTray() { return !extraWindow && (trayOn || testMode) && setJ[L"closeToTray"].b(true); }
+bool ClosesToTray() { return (trayOn || testMode) && setJ[L"closeToTray"].b(true); }
 void TrayHint() {
     if (!trayOn || setJ[L"trayHintShown"].b()) return;
     setJ.set(L"trayHintShown", J(true));
@@ -202,7 +221,6 @@ bool StopRuns() {
 bool AdminOn() { return setJ[L"runAsAdmin"].b(); }
 void SetAdmin(bool on) {
     if (on == AdminOn()) return;
-    if (extraWindow) { Toast(L"Change this in the first Tandem window"); return; }
     if (testMode) { setJ.set(L"runAsAdmin", J(on)); return; }
     if (on && !Elevated()) {
         if (!StopRuns()) return;

@@ -812,7 +812,7 @@ void EditDetails() {
 
 // ---------- the palette ----------
 // One box (Ctrl+K) that finds any command, addon tool, open tab or folder by a few letters of its name.
-struct PalItem { wstring title, hint; wchar_t glyph; std::function<void()> run; int score = 0; };
+struct PalItem { wstring title, hint; wchar_t glyph; std::function<void()> run; int score = 0; CodeAt at; wstring script; };  // at, script: what made it, for Edit
 struct Palette { HWND h = nullptr, edit = nullptr; vector<PalItem> all, show; int at = 0, top = 0; } pal;
 constexpr int PAL_ROWS = 11;
 // Every letter must appear in order; starts of words and unbroken runs count for more.
@@ -839,7 +839,7 @@ bool LooksLikePath(const wstring& s) { return !s.empty() && (s[0] == L'/' || s[0
 void PalFill() {
     pal.all.clear();
     for (auto& a : kActs) if (wcscmp(a.act, L"palette")) pal.all.push_back({ a.title, a.key, a.glyph ? a.glyph : a.pic == 2 ? L'\uE8B7' : a.pic ? L'\uE8FD' : L'\uE89F', [n = wstring(a.act)] { Do(n); } });
-    for (auto& c : commands) { size_t t = c.title.find(L'\t'); pal.all.push_back({ c.title.substr(0, t), t == wstring::npos ? c.group : c.title.substr(t + 1), 0xEA86, [cb = c.cb] { if (js) js->Call(cb, J::Array()); } }); }
+    for (auto& c : commands) { size_t t = c.title.find(L'\t'); pal.all.push_back({ c.title.substr(0, t), t == wstring::npos ? c.group : c.title.substr(t + 1), 0xEA86, [cb = c.cb] { if (js) js->Call(cb, J::Array()); }, 0, c.at, c.script }); }
     std::set<wstring> seen;
     for (int i = 0; i < 2; i++) if (dual || i == act) for (int k = 0; k < (int)P[i].tabs.size(); k++) { Tab& t = *P[i].tabs[k]; if (i == act && k == P[i].cur) continue; pal.all.push_back({ Title(t), L"Tab: " + t.path, 0xE7C3, [i, k] { if (k < (int)P[i].tabs.size()) { act = i; SetTab(P[i], k); } } }); }
     auto place = [&](const wstring& name, const wstring& path) { if (!path.empty() && seen.insert(Lower(path)).second) pal.all.push_back({ name, path, 0xE838, [path] { Go(A(), path); } }); };
@@ -891,12 +891,25 @@ void PalRun(int i) {
     SetFocus(A().list);
     f();
 }
+void PalEditItem(int i) {  // Ctrl+Enter
+    if (i < 0 || i >= (int)pal.show.size() || !Exists(pal.show[i].at.file)) return;
+    CodeAt at = pal.show[i].at;
+    ClosePalette();
+    EditAt(at);
+}
+void PalMenu(int i, POINT q) {
+    if (i < 0 || i >= (int)pal.show.size() || !Exists(pal.show[i].at.file)) return;
+    Menu k;
+    k.add(L"Run", [i] { PalRun(i); });
+    EditEntries(k, pal.show[i].at, pal.show[i].script);
+    k.show(q);
+}
 LRESULT CALLBACK PalEdit(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     if (m == WM_CHAR && (w == VK_RETURN || w == VK_ESCAPE || w == VK_TAB || w == 11)) return 0;
     if (m == WM_KEYDOWN) {
         int n = (int)pal.show.size(), to = -1;
         if (w == VK_ESCAPE || (w == 'K' && GetKeyState(VK_CONTROL) < 0)) { ClosePalette(); SetFocus(A().list); return 0; }
-        if (w == VK_RETURN) { PalRun(pal.at); return 0; }
+        if (w == VK_RETURN) { if (GetKeyState(VK_CONTROL) < 0) PalEditItem(pal.at); else PalRun(pal.at); return 0; }
         if (w == VK_DOWN) to = pal.at + 1; if (w == VK_UP) to = pal.at + n - 1; if (w == VK_NEXT) to = std::min(n - 1, pal.at + PAL_ROWS); if (w == VK_PRIOR) to = std::max(0, pal.at - PAL_ROWS);
         if (to >= 0 && n) { pal.at = to % n; pal.top = std::clamp(pal.top, std::max(0, pal.at - PAL_ROWS + 1), pal.at); InvalidateRect(pal.h, nullptr, FALSE); return 0; }
     }
@@ -912,6 +925,7 @@ LRESULT CALLBACK PalProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !testMode) PostUI([] { ClosePalette(); }); return 0;
     case WM_MOUSEMOVE: if (GET_Y_LPARAM(l) > S(50) && row < (int)pal.show.size() && row != pal.at) { pal.at = row; InvalidateRect(h, nullptr, FALSE); } return 0;
     case WM_LBUTTONUP: if (GET_Y_LPARAM(l) > S(50)) PalRun(row); return 0;
+    case WM_RBUTTONUP: if (GET_Y_LPARAM(l) > S(50)) { POINT q{ GET_X_LPARAM(l), GET_Y_LPARAM(l) }; ClientToScreen(h, &q); PalMenu(row, q); } return 0;
     case WM_MOUSEWHEEL: pal.top = std::clamp(pal.top - GET_WHEEL_DELTA_WPARAM(w) / 40, 0, std::max(0, (int)pal.show.size() - PAL_ROWS)); InvalidateRect(h, nullptr, FALSE); return 0;
     }
     return DefWindowProcW(h, m, w, l);

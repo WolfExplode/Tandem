@@ -1,6 +1,7 @@
 # Writing a Tandem addon
 
 An addon is one `.js` file in the `addons` folder. Save it and Tandem reloads it straight away.
+To change one, right-click its button and choose **Edit**: your editor opens it at the line that makes the button. **Tools > Edit an addon** lists them all, and Ctrl+Enter in Ctrl+K edits the addon behind a command. Clicking an "Addon problem" message opens the line that failed.
 Turn addons on and off under **Tools > Addons**. Errors go to `data/addon-log.txt`.
 
 Addons can do anything you can do on this PC: read, change and delete files, and start programs. Only add ones you trust.
@@ -18,20 +19,21 @@ app.button({
 
 | Call | What you get |
 |---|---|
-| `app.button({label, icon, tip, run, ctrl})` | Toolbar button. `ctrl` runs on Ctrl+click. `icon` is an emoji or a Segoe MDL2 code |
-| `app.command({title, key, group, run})` | Entry in the Tools menu, with a shortcut such as `'Ctrl+Shift+K'`. `group` puts it in a submenu |
+| `app.button({label, icon, tip, run, ctrl, source})` | Toolbar button. `ctrl` runs on Ctrl+click. `icon` is an emoji or a Segoe MDL2 code. `source` is the path of a script the button runs, such as a `.py`, and adds "Edit the script it runs" to its menu |
+| `app.command({title, key, group, run, source})` | Entry in the Tools menu, with a shortcut such as `'Ctrl+Shift+K'`. `group` puts it in a submenu. `run` gets `{held}`, true while the key repeats. If it returns `false`, the key does what it usually does. `source` works as for a button |
 | `app.menu({label, group, when(items), run(items)})` | Right-click entry |
 | `app.panel({title, fields, buttons, change})` | A form in a tab of the bottom panel (see below) |
 | `app.mark(path, {color, icon})` | Colors a name or puts a mark beside it. `null` clears it. Set these again each time the addon loads |
 | `app.column({title, width, align, value(item)})` | Column. Return text, a number, or `{text, sort}`; promises work too |
 | `app.detail({label, value(item)})` | Line in the Details pane |
 | `app.section({title, rows(items), when(items), search})` | A section of the Details pane that starts closed (see below) |
-| `app.status(path => text)` | Text in the status bar |
+| `app.status(path => text, {click(path)})` | Text in the status bar, or `{text, tip}`. With `click` it can be pressed. It is asked for again every few seconds, or at once after `app.refreshStatus()` |
 | `app.search({hint, run(text), menu(text, live)})` | The toolbar search box. `{folder}` in `hint` becomes the folder name. `menu` runs when its arrow is clicked; `live` is true while typing or showing results. Returns an object whose `hint` you can set |
 | `app.quick({key, title, run(text)})` | A symbol such as `'>'` that starts a line in the palette (Ctrl+K). Commands and tabs are listed there by themselves |
+| `app.marks({path: {color, icon}, ...})` | All of this addon's marks at once, replacing the ones it set this way before. Other addons' marks and rules win |
 | `app.markRule('*.psd', {color, icon})` | The same for every name that fits a pattern. A mark on the file itself wins |
 | `app.on('open', (item, {ctrl, tab}) => ...)` | Runs before something is opened. Return `true` to take over |
-| `app.on('navigate' / 'select' / 'start' / 'moved', fn)` | Runs when that happens. `navigate` gets `(path, {from, active})`, `moved` gets `[[from, to], ...]` |
+| `app.on('navigate' / 'select' / 'start' / 'moved' / 'active' / 'focus', fn)` | Runs when that happens. `active` is the other pane being picked, `focus` is Tandem coming to the front. `navigate` gets `(path, {from, active})`, `moved` gets `[[from, to], ...]` |
 
 ## Panels
 
@@ -49,6 +51,7 @@ app.panel({
 
 - Field `type`: `'text'` (the default), `'number'` (`null` when empty), `'check'`, `'choice'` (with `options`), `'folder'`, `'area'` or `'button'` (a quiet one that calls `cell` with its `key`; `set` gives it its text)
 - Each panel is a tab in the bottom panel, beside the other tools and the console, and several can be open at once. Opening one with the same title again starts it afresh in the same tab. A panel out of view keeps working: its methods still apply
+- A panel still open when Tandem closes is opened again at the next start, by running the addon's command with the same title as the panel. What was typed in it isn't kept. Give the two different titles if the panel shouldn't come back
 - `height` asks for more room than usual, in pixels. The user can drag it smaller
 - Closing a panel stops the searches, conversions and other long tasks its addon started, as `app.stop()` does. `close: () => …` runs when it is closed
 - `change` runs when the panel opens and shortly after each edit. Enter presses the first button and Esc closes the panel
@@ -73,6 +76,28 @@ app.panel({ title: 'Names', rows: rows(), cell: (key, value, panel) => {
 - `w` is the width. Cells without it share what is left. `tip`, `hint` and `focus: true` are optional. `quiet: true` drops the box around a button, and a Segoe MDL2 character as its `value` makes it an icon. `hover: true` shows a cell only while its row is in use. `faint: true` on a row grays its text
 - `cell` runs when something is typed, picked or pressed. `panel.rows(list)` replaces the rows and keeps the cursor where it was
 
+### Lists and code
+
+For long lists and diffs, as in `git.js`. A panel with `views` lays them out in columns the user can resize.
+
+```js
+app.panel({
+  title: 'Colors', height: 300,
+  views: [{ key: 'names', share: 1 }, { key: 'text', share: 2, code: true }],
+  fields: [{ key: 'find', at: 'over:names', hint: 'Find' }, { key: 'go', type: 'button', at: 'right', value: 'Go', main: true }],
+  change: (v, p) => p.view('names', { rows: ['red', 'green'].filter(n => n.includes(v.find)).map(n => ({ id: n, text: n, tick: 1 })) }),
+  cell: (key, value, p) => p.status(p.picked('names').join()),
+  view: (what, key, ids, more, p) => { if (what === 'pick') p.view('text', { rows: [{ id: '1', kind: 'add', b: 1, text: ids.join() }] }); }
+});
+```
+
+- A view has `key`, `share` (of the width), `code` (fixed-width letters and line numbers), `many: false` (one row at a time), `paths` (the folder part is gray), `empty` (what it says without rows) and `hidden`
+- `panel.view(key, {rows, pick, top, empty, more, pictures})` fills it. Rows with the same `id` as before stay picked. `pick` lists the ids to pick, `top` scrolls up, `more: true` asks for more rows near the end, and `pictures` shows `[[label, path], ...]` instead of rows
+- A row has `id`, `text`, `side` (at the right), `cells` (a list of columns at the right, in line with those of the other rows; each is text or `[text, color]`), `color`, `sideColor`, `icon`, `tags`, `bold`, `faint`, `head: true` for a heading, and `tick`: 0, 1 or 2 for partly. In code it has `kind` (`add`, `del`, `hunk`, `note` or `title`), the line numbers `a` and `b`, and `mark: [from, to]` for the part that changed
+- `view` hears `'pick'`, `'tick'` (`more` is on or off), `'open'` (double-click or Enter), `'menu'` (right-click), `'delete'`, `'more'` and `'size'`
+- Fields go where `at` says: `'left'` or `'right'` for buttons in the top line, `'over:key'` or `'under:key'` for the column of a view. `main` fills a button with color and `plain` makes it gray
+- The panel also has `.picked(key)`, `.look(key, {label, main, on, off})` for buttons, `.focus(key)`, `.front()` and `.seen`. `.show` works on views too, so give views and fields different keys. Ctrl+Enter in a box calls `cell` with `'enter'`
+
 ## Sections in the Details pane
 
 For details that are slow to read. `rows` runs only while the section is open, once the selection settles.
@@ -95,7 +120,7 @@ app.section({
 
 `app.pane` is the active pane and `app.other` is the other one.
 
-- `.path`, `.paths` (selected paths), `.selected`, `.items`
+- `.path`, `.paths` (selected paths), `.selected`, `.items`, `.focused` (the selected item the keyboard is on, or `null`)
 - `.go(path, {newTab: true})`, `.select(names)`, `.refresh()`, `.show(title, paths, groups)` (`groups` is optional: one heading per path)
 - `.tabs`: read or replace the tabs. Each has `path`, `name`, `color`, `lock`, `current` and, for a tab in a group, `group` with its `name`, `color` and `shut`
 - `.filter = 'text'`
@@ -118,6 +143,15 @@ An item has `name`, `path`, `ext`, `isDir`, `size` and `modified` (milliseconds)
 - What a program starts shares its console too, unless it asks Windows for a new window (`start` in a batch file does) or keeps the output to itself
 - For very long selections pass `app.listFile(paths)`, a UTF-8 text file with one path per line
 
+### Unseen, with exact output
+
+`await app.exec([program, ...args], {cwd, env, input, bytes, saveTo})` gives `{code, output, error, cut}`. It never appears in the console, and many can run at once.
+
+- `input` is typed into the program. `env` adds to its environment
+- `bytes: true` gives and takes one character per byte, for text that may not be UTF-8
+- `saveTo` writes the output to a file instead. `cut` is true if there was more than 24 MB
+- Batch files don't work here
+
 ## Everything else
 
 - Files: `readText`, `writeText`, `exists`, `list`, `rename`, `mkdir` (one path or a list), and `copy`, `move`, `trash` (these three return promises)
@@ -128,9 +162,11 @@ An item has `name`, `path`, `ext`, `isDir`, `size` and `modified` (milliseconds)
 - `attributes(path, {readonly, hidden, system, archive, modified, created})`, `property(path, 'System.Title')` (a promise), `setProperty(path, name, value)`, `link(target, at, 'shortcut' / 'symbolic' / 'hard')`, `wallpaper(path)`
 - Undo covers renames, copies, moves, deletes, links and new folders. For files made by `convertImage`, `splitFile`, `joinFiles` or a program, call `made('Convert 3 files', paths)`
 - Asking: `ask(title, default)`, `confirm(text)`, `toast(text)`, `choose(['One', 'Two'])` (a menu; gives the position, or -1). An entry can be `{label, on, dot, off}` for a tick, a dot or grayed out, `''` is a line, and `{at: 'search'}` as the second argument opens it under the search box
-- Look: `settings.get(name, default)`, `settings.set(name, value)` for `theme`, `accent`, `checkboxes`, `gridLines`, `friendlyDates`, `autoThumbs`, `editsChangeDate`, `blankUp`, `console` (double-clicked and toolbar programs run in the console), `shell` (what New shell starts, `'powershell.exe -NoLogo'`), `history`, `closeToTray`, `lockBars`, `typing` (`'filter'` or `'find'`), `aliases` (short folder names) and `bars` (see below)
+- Look: `settings.get(name, default)`, `settings.set(name, value)` for `theme`, `accent`, `checkboxes`, `gridLines`, `friendlyDates`, `autoThumbs`, `editsChangeDate`, `blankUp`, `console` (double-clicked and toolbar programs run in the console), `shell` (the first shell in the menus, `'powershell.exe -NoLogo'`), `hideEntries` (entries of Windows and other programs to leave out of the right-click menu, by name: `['Open with Visual Studio']`), `editor` (what Edit opens: a program, or a command such as `'vim.exe +{line} {file}'`; empty finds one), `history`, `closeToTray`, `lockBars`, `typing` (`'filter'` or `'find'`), `aliases` (short folder names) and `bars` (see below)
 - `startup()` and `admin()` tell whether Tandem starts with Windows and runs as administrator. `startup(true)` and `admin(true)` change it and return how it is now. Turning administrator on makes Windows ask, then restarts Tandem
+- `watch(folders, fn)` calls `fn(folder)` soon after something changes anywhere inside them. Each call replaces the list; `[]` stops it. `showing` is false while Tandem is in the tray or minimized
 - `act(name)` runs one of Tandem's own commands, such as `act('dual')`. Their names are in `src/acts.h`
+- `pipe(name, text)` sends text to a program listening on a named pipe, and returns false if none is. `{user}` in the name becomes your Windows user ID (SID)
 - `clipboard`, `env(name)`, `open(path, {args, verb, cwd})` (a folder opens in a new tab), `log(...)`, `sleep(ms)`, `formatSize(n)`, `folderSize(path)`, `disk(path)`, `everything(query, {max, matchCase, wholeWords, matchPath, matchAccents})`
 - Remembering: `app.store.get(key, default)`, `app.store.set(key, value)`
 

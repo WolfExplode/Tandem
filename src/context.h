@@ -70,8 +70,14 @@ void NetworkEntries(Menu& k) {
     k.add(L"Map a network drive\u2026", [] { WNetConnectionDialog(wnd, RESOURCETYPE_DISK); ReadDrives(true); });
     k.add(L"Disconnect a network drive\u2026", [] { WNetDisconnectDialog(wnd, RESOURCETYPE_DISK); ReadDrives(true); });
 }
+// Chosen with Ctrl held, a shell runs as administrator.
+void ShellEntries(Menu& k, const wstring& dir, const wstring& here) {
+    k.add(ShellTitle() + here, [dir] { OpenShell(dir, L"", CtrlHeld()); });
+    if (ShellTitle() != L"Command Prompt") k.add(L"Command Prompt" + here, [dir] { OpenShell(dir, L"cmd.exe", CtrlHeld()); });
+}
 void OpenAcross(int pi, const wstring& path) { if (!dual) Do(L"dual"); Go(P[1 - pi], path); }
-void PlaceEntries(Menu& k, int pi, const wstring& raw, bool mark) {
+// `full` is false for a toolbar button, which leaves out the ways to open it: clicking the button does that.
+void PlaceEntries(Menu& k, int pi, const wstring& raw, bool full) {
     wstring path = Expand(raw);
     bool special = ShellName(path);
     if (special && !IsBinName(path)) {  // a standard folder by its Windows name
@@ -81,18 +87,18 @@ void PlaceEntries(Menu& k, int pi, const wstring& raw, bool mark) {
         CoTaskMemFree(id);
     }
     auto open = [pi, path](bool tab) { act = pi; OpenPlace(path, tab); };
-    k.add(L"Open", [open] { open(false); });
+    if (full) k.add(L"Open", [open] { open(false); });
     if (special) {
-        if (IsBinName(path)) { k.add(L"Open in a new tab", [open] { open(true); }); k.sep(); EmptyBinEntry(k); }
+        if (IsBinName(path)) { if (full) k.add(L"Open in a new tab", [open] { open(true); }); k.sep(); EmptyBinEntry(k); }
         k.sep();
         k.add(L"Properties", [path] { Props(path); });
         return;
     }
     bool dir = path.empty() || IsDir(path), root = dir && path.size() == 3 && path[1] == L':';
     if (dir) {
-        k.add(L"Open in a new tab", [open] { open(true); });
-        k.add(L"Open in the other pane", [pi, path] { OpenAcross(pi, path); });
-        k.add(path.empty() ? L"Drives" : L"Folders inside", [pi, path] { act = pi; POINT q; GetCursorPos(&q); FolderMenu(P[pi], path, q); });
+        if (full) k.add(L"Open in a new tab", [open] { open(true); });
+        if (full) k.add(L"Open in the other pane", [pi, path] { OpenAcross(pi, path); });
+        if (full) k.add(path.empty() ? L"Drives" : L"Folders inside", [pi, path] { act = pi; POINT q; GetCursorPos(&q); FolderMenu(P[pi], path, q); });
         k.sep();
         if (path.empty()) {
             NetworkEntries(k);
@@ -100,7 +106,7 @@ void PlaceEntries(Menu& k, int pi, const wstring& raw, bool mark) {
             k.add(L"About this PC", [] { OpenOutside(nullptr, L"ms-settings:about"); });
         } else {
             k.add(L"Paste into it", [path] { Paste(path); }, IsClipboardFormatAvailable(CF_HDROP) || IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_UNICODETEXT));
-            k.add(L"New shell here", [path] { OpenShell(path); });
+            ShellEntries(k, path, L" here");
         }
         if (root) {
             UINT type = GetDriveTypeW(path.c_str());
@@ -117,7 +123,6 @@ void PlaceEntries(Menu& k, int pi, const wstring& raw, bool mark) {
     }
     k.sep();
     if (!path.empty()) k.add(L"Copy the path", [path] { CopyText(path, L"Copied " + path); });
-    if (mark && dir) k.add(L"Bookmark this folder", [path] { AddMark(path); });
     k.add(L"Properties", [path] { Props(path); }, dir || Exists(path));
 }
 void PlaceMenu(int pi, const wstring& path, POINT q) { Menu k; PlaceEntries(k, pi, path); k.show(q); }
@@ -151,9 +156,8 @@ void ForgetEverything() {
     for (auto& p : P) if (!p.tabs.empty() && p.t().visits) { p.t().items.clear(); Arrange(p); Load(p, p.t()); }
     Toast(L"History cleared");
 }
-void ShellEntries(Menu& k) {
-    k.add(L"New shell", [] { OpenShell(); });
-    k.add(L"Command Prompt", [] { OpenShell(L"", L"cmd.exe"); });
+void DockEntries(Menu& k) {
+    ShellEntries(k, L"", L"");
     k.add(L"Close finished programs", [] { CloseFinished(); }, std::any_of(runs.begin(), runs.end(), [](auto& r) { return r->done && r->term; }));
 }
 // What a button on a toolbar offers besides the entries every button has.
@@ -168,6 +172,7 @@ void ButtonEntries(Menu& k, const J& it) {
     } else if (t == L"tabs") { k.add(L"Open these tabs", [it] { OpenTabSet(it); }); k.add(L"Open in the other pane", [it] { if (!dual) Do(L"dual"); act = 1 - act; OpenTabSet(it); }); }
     else if (t == L"run") {
         k.add(L"Run", [it] { RunButton(it); });
+        EditEntries(k, {}, ScriptIn(it[L"command"].str()));
         k.add(L"Run as administrator", [it] {
             vector<wstring> args;
             wstring e = BarCommand(it, args), rest;
@@ -184,8 +189,10 @@ void ButtonEntries(Menu& k, const J& it) {
             Go(A(), Parent(exe)); A().t().wantFocus = Leaf(exe);
         }, !it[L"command"].str().empty());
     } else if (t == L"command" || t == L"button" || t == L"addons") {
-        if (t != L"addons") k.add(L"Run", [it] { Press(it, {}, false); });
-        DoEntries(k, { L"addons", L"reload" });
+        if (t == L"addons") { DoEntries(k, { L"new-addon", L"addons", L"reload" }); return; }
+        k.add(L"Run", [it] { Press(it, {}, false); });
+        if (t == L"button") { for (auto& b : buttons) if (b.label == id) { EditEntries(k, b.at, b.script); break; } }
+        else for (auto& c : commands) if (c.title.substr(0, c.title.find(L'\t')) == id) { EditEntries(k, c.at, c.script); break; }
     }
     else if (t == L"menu") {
         if (id == L"view") DoEntries(k, { L"details", L"pics", L"list", L"thumbs-on", L"-", L"view-default", L"view-reset" });
@@ -208,7 +215,7 @@ void ButtonEntries(Menu& k, const J& it) {
     else if (in({ L"details", L"thumbs-on", L"thumbs", L"pics", L"list", L"view-default", L"view-reset", L"hidden", L"checks", L"grid" })) DoEntries(k, { L"details", L"pics", L"list", L"thumbs-on", L"-", L"hidden", L"checks", L"grid", L"-", L"view-default", L"view-reset" });
     else if (id == L"flat") { Flat now = A().t().flat; auto f = [&](const wchar_t* s, Flat x) { k.add(s, [x] { SetFlat(A(), x); }, true, now == x); }; f(L"Grouped by folder", Flat::Grouped); f(L"Files in one list", Flat::Files); f(L"Files and folders in one list", Flat::Mixed); f(L"Off", Flat::Off); }
     else if (in({ L"tree", L"detail", L"bottom" })) DoEntries(k, { L"tree", L"detail", L"bottom", L"output" });
-    else if (in({ L"output", L"shell" })) { DoEntries(k, { L"output" }); ShellEntries(k); }
+    else if (in({ L"output", L"shell" })) { DoEntries(k, { L"output" }); DockEntries(k); }
     else if (in({ L"newtab", L"closetab", L"reopen", L"grouptab" })) DoEntries(k, { L"newtab", L"reopen", L"closetab", L"grouptab" });
     else if (in({ L"new-addon", L"addons", L"reload", L"guide" })) DoEntries(k, { L"addons", L"new-addon", L"reload", L"guide" });
     else if (in({ L"restart", L"quit" })) DoEntries(k, { L"restart", L"quit" });
@@ -297,7 +304,7 @@ void SideMenu(POINT q) {
 }
 void DockMenu(POINT q) {
     Menu k;
-    ShellEntries(k);
+    DockEntries(k);
     k.sep();
     k.add(L"Close all tools", [] { vector<int> ids; for (auto& t : tools) ids.push_back(t->id); for (int i : ids) CloseTool(i); }, !tools.empty());
     k.add(L"Usual height", [] { dockShut = false; dockH = 240; if (front) front->fit = true; Layout(); SaveSoon(); }, dockShut || dockH != 240);
@@ -318,6 +325,7 @@ void ToolMenu(int id, POINT q) {
 }
 void ToastMenu(POINT q) {
     Menu k;
+    if (!toastAt.file.empty()) k.add(L"Edit the addon", [at = toastAt] { EditAt(at); });
     k.add(L"Copy this message", [s = toastText] { Host(L"clip.set", J::Array().push(s)); });
     k.add(L"Dismiss", [] { toastText.clear(); Redraw(); });
     k.show(q);

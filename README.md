@@ -2,13 +2,15 @@
 
 A small, script-friendly two-pane file explorer for Windows. The core browses files; other features are JavaScript addons. Its details pane edits tags, ratings, covers and dates in place, for one file or many.
 
-- **Tabs** in both panes, in named, colored groups that fold away, move together and can be kept on a toolbar. Shift+click selects a run of tabs and Ctrl+click adds one, then right-click to group, color, move or close the others.
-- **Toolbars** you arrange yourself: drag folders, files and programs onto them, or right-click and choose Customize for every command, drop-down buttons, your own programs, names and icons. Coming from Directory Opus? Tools > Windows > Bring over Directory Opus copies its toolbar, favorites and icons.
+- **Tabs** in both panes, in named, colored groups that fold away and move together. Shift+click selects a run of tabs and Ctrl+click adds one, then right-click to group, color, move or close the others. Drag folders between the tabs or beside them to open them in new ones.
+- **Toolbars** you arrange yourself: drag folders, files and programs onto them, or right-click and choose Customize for every command, drop-down buttons, your own programs, names and icons.
 - **History** of the folders you opened, by day and searchable (Ctrl+Shift+H).
 - **Recycle Bin** as a page in a pane: see where each file was, and restore it.
 - **Flat view** of everything inside a folder, filling in as it reads (Ctrl+B).
-- **Bottom panel** (Ctrl+J) that tools such as Find files share with the console, each in a tab. Drag its top edge to resize it, down to collapse it to a bar, and up to open it again.
+- **Bottom panel** (Ctrl+J) that tools such as Find files share with the console, each in a tab. Drag its top edge, or the status bar's, to resize it, down to collapse it to a bar, and up to open it again.
 - **Console** in the bottom panel (Ctrl+`): scripts and command-line programs you start run in it instead of opening windows. You can type into them. Turn it off in Settings.
+- **Git** (Ctrl+Shift+G): changed files get a colored name, and the status bar shows the branch. The tab has commits (whole files or single lines), branches, stashes, conflicts, history you can rearrange, and GitHub pull requests. In a folder that holds repositories, at any depth, it lists them all with their branch, changes and commits to push or pull. Double-click one to work on it there, or fetch and pull them together. It uses the [git](https://git-scm.com/) you have, and [gh](https://cli.github.com/) for the GitHub parts. Turn it off under Tools > Addons.
+- **Quick Look** with Space, if [QuickLook](https://github.com/QL-Win/QuickLook) is running. The preview follows the selection; Space or Esc closes it. Ctrl+Space selects without previewing.
 - **This PC** with each drive's kind, free space and file system, plus network places.
 - **Right-click anything:** drives, This PC, the Recycle Bin, folders in the path or tree, toolbar buttons, tabs, column headings, the status bar, dividers, stars and tags each have a menu of their own. In the lists that drop down, right-click a folder to open it in a new tab, copy its path and so on.
 - **Always ready:** closing the window keeps Tandem in the tray, so it opens at once. Quit from the tray icon or the Help menu.
@@ -21,7 +23,7 @@ Settings (Ctrl+,) also has **Start with Windows** and **Run as administrator**, 
 
 Ctrl+K finds any command, tab or folder by name.
 
-- `Tandem/addons/`: the addons, including find (by rules, also inside PDF and Office files), duplicates, synchronize, batch rename, picture conversion, archives and labels. Files named `my-*.js` are ignored by git. See [ADDONS.md](Tandem/ADDONS.md).
+- `Tandem/addons/`: the addons, including find (by rules, also inside PDF and Office files), duplicates, synchronize, batch rename, picture conversion, archives (zip, 7z and more, with [7-Zip](https://www.7-zip.org/)), labels and Git. Files named `my-*.js` are ignored by git. See [ADDONS.md](Tandem/ADDONS.md).
 - `Tandem/data/`: your settings, created on first run.
 - `src/`: the C++ source.
 - `tests/`: `run.ps1` runs the tests hidden, on throwaway files.

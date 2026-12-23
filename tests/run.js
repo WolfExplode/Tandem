@@ -31,6 +31,12 @@ const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, Strin
     ok('picture facts', /320/.test(state().facts), state().facts);
     app.pane.select(['sub']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
     ok('folder facts', /2 files, 1 folder/.test(state().facts), state().facts);
+    app.pane.select(['sub', 'empty']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
+    ok('several folders are added up', /^9\.\d+ KB in total   3 files, 1 folder inside$/.test(state().facts), state().facts);
+    app.pane.select(['sub', 'empty', 'file1.txt']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
+    ok('selected files count in the size', /in total   3 files, 1 folder inside$/.test(state().facts) && !/^9\.\d+ KB/.test(state().facts), state().facts);
+    app.test('snap', OUT + '\\several.png');
+    app.pane.select(['sub']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
     app.test('snap', OUT + '\\details.png'); await app.sleep(900);
     app.test('snap', OUT + '\\details.png');
     ok('disk space', state().disk > 1e9, state().disk);
@@ -40,6 +46,8 @@ const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, Strin
     app.pane.view = 'flat'; await settle(); ok('flat, mixed', app.pane.items.length === 15, names());
     app.pane.view = 'flat-files'; await settle(); ok('flat, files only', app.pane.items.length === 12 && !app.pane.items.some(i => i.isDir), names());
     app.pane.view = 'flat-grouped'; await settle(); ok('flat, each folder followed by its contents', names().slice(0, 7).join() === 'empty,.keep,sub,deep,bottom.txt,inner.txt,file1.txt' && !state().heads.length, names());
+    app.pane.select(['sub', 'deep', 'bottom.txt', 'inner.txt']); await app.sleep(700);
+    ok('nothing is counted twice in flat view', /^9\.\d+ KB in total   2 files, 1 folder inside$/.test(state().facts), state().facts);
     app.test('snap', OUT + '\\flat.png');
     app.pane.view = 'flat-off'; await settle();
     app.pane.filter = 'FILE1'; ok('filter', names().length === 2, names()); app.pane.filter = '';
@@ -68,7 +76,8 @@ const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, Strin
     const p = await app.run(['python', '-c', 'import sys,time\nfor i in range(3): sys.stdout.write("\\rstep %d"%i); sys.stdout.flush(); time.sleep(.05)\nprint()'], { title: 'progress' });
     ok('progress lines rewrite', /^step 2\r?\n?$/.test(p.output), p.output);
   });
-  await step('everything', async () => { const f = await app.everything('"C:\\Windows\\" notepad.exe', { max: 20 }); ok('Everything search', f.some(x => /notepad\.exe$/i.test(x)), f); });
+  await step('everything', async () => { let f; for (let i = 0; !f; i++) try { f = await app.everything('"C:\\Windows\\" notepad.exe', { max: 20 }); } catch (e) { if (i > 4 || !/busy/.test(e)) throw e; await app.sleep(500); }  // the other tests keep it busy too
+    ok('Everything search', f.some(x => /notepad\.exe$/i.test(x)), f); });
   await step('search box', async () => {
     const d = R + '\\Looking', put = (n) => app.writeText(d + '\\' + n, 'x'); try { app.mkdir(d); app.mkdir(d + '\\Deep cat'); } catch (e) {}
     ['Cat photo.txt', 'concat.txt', 'caf\u00e9 cat.txt', 'dog.txt', 'Deep cat\\bird.txt'].forEach(put);

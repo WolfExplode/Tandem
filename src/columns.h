@@ -5,6 +5,7 @@
 #include <execution>
 #include <propsys.h>
 #include <propvarutil.h>
+#include <set>
 
 enum { C_NAME = 0, C_DATE = 1, C_TYPE = 2, C_SIZE = 3, C_FOLDER = 5, C_ATTR = 6, C_CREATED = 7, C_FOLDERSIZE = 99, C_ADDON = 100, C_PROP = 1000 };
 
@@ -209,8 +210,9 @@ inline void Organize(vector<Entry>& v, const wstring& base, int sort, bool desc,
     v = std::move(r);
 }
 
-// ---------- facts about one selected item ----------
-struct Facts { wstring path; vector<std::pair<wstring, wstring>> lines; wstring brief; };
+// ---------- facts about what is selected ----------
+struct Facts { wstring path; vector<std::pair<wstring, wstring>> lines; wstring brief; bool busy = false; };
+inline wstring CountText(uint64_t files, uint64_t dirs) { return std::to_wstring(files) + (files == 1 ? L" file, " : L" files, ") + std::to_wstring(dirs) + (dirs == 1 ? L" folder" : L" folders"); }
 inline Facts GatherFacts(const wstring& path, bool dir, const std::atomic<bool>& stop) {
     Facts f;
     f.path = path;
@@ -218,7 +220,7 @@ inline Facts GatherFacts(const wstring& path, bool dir, const std::atomic<bool>&
     if (dir) {
         uint64_t files = 0, dirs = 0;
         uint64_t n = path.size() <= 3 ? 0 : FolderSize(path, stop, &files, &dirs);
-        if (path.size() > 3 && !stop) { add(L"Size", FmtSize(n), true); add(L"Contains", std::to_wstring(files) + (files == 1 ? L" file, " : L" files, ") + std::to_wstring(dirs) + (dirs == 1 ? L" folder" : L" folders"), true); }
+        if (path.size() > 3 && !stop) { add(L"Size", FmtSize(n), true); add(L"Contains", CountText(files, dirs), true); }
         return f;
     }
     auto get = [&](const wchar_t* p) { return stop ? Cell() : ReadProp(path, p, stop); };
@@ -228,5 +230,25 @@ inline Facts GatherFacts(const wstring& path, bool dir, const std::atomic<bool>&
     struct { const wchar_t *p, *k; bool brief; } more[] = { { L"System.Media.Duration", L"Length", true }, { L"System.Video.FrameRate", L"Frame rate", true }, { L"System.Video.TotalBitrate", L"Bitrate", false }, { L"System.Audio.EncodingBitrate", L"Audio", false }, { L"System.Music.Artist", L"Artist", true }, { L"System.Music.AlbumTitle", L"Album", false },
         { L"System.Title", L"Title", false }, { L"System.Author", L"Author", false }, { L"System.Document.PageCount", L"Pages", true }, { L"System.Photo.CameraModel", L"Camera", false }, { L"System.Photo.DateTaken", L"Taken", false }, { L"System.FileVersion", L"Version", true }, { L"System.Company", L"Company", false } };
     for (auto& m : more) add(m.k, get(m.p).text, m.brief);
+    return f;
+}
+// Several selected items together: their whole size, and what is inside the folders. "size" is that of the files sure to
+// be outside those folders. "nested" are files that may be inside one, as in flat view; nothing is counted twice.
+inline Facts GatherFacts(const wstring& key, const vector<wstring>& folders, uint64_t size, const vector<std::pair<wstring, uint64_t>>& nested, const std::atomic<bool>& stop) {
+    Facts f;
+    f.path = key;
+    std::set<wstring> tops;
+    for (auto& d : folders) tops.insert(Lower(d));
+    auto inside = [&](const wstring& path) { for (wstring p = Parent(Lower(path)); !p.empty(); p = Parent(p)) if (tops.count(p)) return true; return false; };
+    for (auto& x : nested) { if (stop) return f; if (!inside(x.first)) size += x.second; }
+    uint64_t files = 0, dirs = 0;
+    for (auto& d : tops) {
+        if (stop) return f;
+        if (inside(d)) continue;
+        uint64_t nf = 0, nd = 0;
+        size += FolderSize(d, stop, &nf, &nd);
+        files += nf; dirs += nd;
+    }
+    if (!stop) f.brief = FmtSize(size) + L" in total   " + CountText(files, dirs) + L" inside";
     return f;
 }

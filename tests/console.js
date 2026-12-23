@@ -28,6 +28,7 @@ const last = () => { const r = con().runs; return r[r.length - 1]; };
     cmd('Batch rename'); ok('opening one again keeps its place', T().tabs.join() === 'Find files,Batch rename', T());
     con('drag', 320); t = T(); ok('one edge resizes them', Math.abs(t.tall - 320) < 3, t); T('show', 'Find files'); ok('all alike', Math.abs(T().tall - 320) < 3, T());
     con('drag', 10); t = T(); ok('and collapses them', t.shut && t.tall < 30 && t.front === 'Find files', t); con('drag', 280); t = T(); ok('and opens them', t.up && Math.abs(t.tall - 280) < 3, t);
+    con('drag', 340, true); t = T(); ok('the edge of the status bar resizes them too', t.up && Math.abs(t.tall - 340) < 3, t); con('drag', 10, true); t = T(); ok('and collapses them', t.shut, t); con('drag', 280, true); t = T(); ok('and opens them, without a jump', t.up && Math.abs(t.tall - 280) < 3, t);
     app.act('bottom'); ok('hidden with the tools kept', !T().up && T().tabs.length === 2, T()); app.act('bottom'); ok('and back as it was', T().up && T().front === 'Find files', T());
     await py('print("hi")'); t = T(); ok('a program comes into view beside them', t.up && !t.front && t.tabs.length === 2 && con().text === 'hi', t); app.test('snap', OUT + '\\bottom-console.png');
     T('show', 'Batch rename'); T('esc'); ok('closing one shows the next', T().front === 'Find files', T()); T('esc'); ok('and then the console that was there', con().open && T().up, T());

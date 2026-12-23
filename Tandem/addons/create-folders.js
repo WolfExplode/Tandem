@@ -9,7 +9,7 @@ const expand = (line) => {  // "Day {1-12}" becomes twelve names
 const names = (text) => [].concat(...text.split('\n').map(x => x.trim().replace(/\//g, '\\')).filter(x => x).map(expand));
 const bad = (n) => /[:*?"<>|]/.test(n) || /^\\/.test(n) || n.split('\\').some(p => p === '..' || p === '.');
 app.command({ title: 'Create several folders', group: 'Files', run: () => app.panel({
-  title: 'Create folders',
+  title: 'Create several folders',
   fields: [{ key: 'list', label: 'One per line', type: 'area', value: '' }],
   change: (v, p) => { const n = names(v.list); p.preview(n.length ? n.slice(0, 500) : ['Day {01-12} makes Day 01 to Day 12', 'Photos\\2024 makes one inside the other']); p.status(n.filter(bad).length ? 'A name can\'t contain : * ? " < > |' : n.length ? n.length + ' folders' : ''); },
   buttons: [{ label: 'Create', run: (v, p) => {
@@ -19,7 +19,9 @@ app.command({ title: 'Create several folders', group: 'Files', run: () => app.pa
     app.mkdir(n.map(x => app.pane.path.replace(/\\?$/, '\\') + x)); app.pane.refresh(); p.status('Created. Ctrl+Z undoes it.');
   } }]
 }) });
-app.menu({ label: 'Move into a new folder…', group: 'Files', when: (s) => s.length > 0, run: async (items) => {
+app.command({ title: 'Move into a new folder…', group: 'Files', run: async () => {
+  const items = app.pane.selected;
+  if (!items.length) return app.toast('Select what to move first');
   const first = items[0], dir = first.path.slice(0, first.path.lastIndexOf('\\')), n = app.ask('Folder name', first.isDir ? 'New folder' : first.name.slice(0, first.name.length - first.ext.length));
   if (!n) return;
   if (bad(n)) return app.toast('A name can\'t contain : * ? " < > |');

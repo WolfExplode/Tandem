@@ -40,12 +40,6 @@ const dirs = ['a', 'b', 'c', 'd', 'e'].map(n => R + '\\' + n);
     const g = app.test('group', 'new', [1, 2], 'Fold'); app.test('group', 'fold', g[0].id, true); await settle();
     click(3, 4); ok('tabs folded away are left out', picked() === '0,3', picked()); click(0, 0); await settle();
   });
-  await step('tabs to a window or the other pane', async () => {
-    app.pane.tabs = dirs.map((p, i) => ({ path: p, current: i === 0, lock: i === 2 })); app.other.tabs = [{ path: B }]; await settle();
-    const w = app.test('group', 'window', [1, 2]); await settle(); ok('tabs move to a new window', tabs() === 'a d e' && /--window/.test(w) && w.includes('one') === false && /Bars/.test(w), [tabs(), w]);
-    app.test('group', 'across', [1]); await settle(); ok('a tab moves to the other pane', state().act === 1 && tabs() === 'two d' && app.other.tabs.length === 2, tabs());
-    app.pane.tabs = [{ path: B }]; await settle(); app.test('group', 'across', [0]); await settle(); ok('the only tab stays and a copy goes', app.other.tabs.length === 1 && app.pane.path === B && state().act === 0, tabs());
-  });
   await step('dragging tabs', async () => {
     app.pane.tabs = dirs.map((p, i) => ({ path: p, current: i === 0 })); await settle(); const id = app.test('group', 'new', [1, 2], 'Work')[0].id; await settle();
     let s = where().strip[0]; const at = n => s.filter(x => x.tab === n)[0].r;  // a [Work b c] d e
@@ -56,6 +50,17 @@ const dirs = ['a', 'b', 'c', 'd', 'e'].map(n => R + '\\' + n);
     app.test('mouse', ...mid(chip.r), s[s.length - 1].r[2] + 40, mid(chip.r)[1]); ok('dragging the label takes the whole group', tabs() === 'b e d c:Work a:Work', tabs());
     app.other.tabs = [{ path: B }]; await settle(); app.test('group', 'move', app.test('group')[0].id, 1); await settle();
     ok('a group moves to the other pane', state().act === 1 && tabs() === 'two c:Work a:Work' && app.other.tabs.length === 3, tabs()); app.test('group', 'close', app.test('group')[0].id); await settle(); ok('close a group', tabs() === 'two' && !app.test('group').length, tabs());
+  });
+  await step('folders dropped on the tabs', async () => {
+    app.pane.tabs = dirs.slice(0, 3).map((p, i) => ({ path: p, current: i === 0 })); await settle();
+    const ole = (what, x, shot) => app.test('bars', 'ole', what, x, mid(r(0))[1], false, shot || ''), r = i => where().tabs[state().act][i];
+    let says = ole([A], r(2)[2] + 60, OUT + '\\tabdrop.png'); await settle(); ok('a folder dropped beside the tabs opens at the end', tabs() === 'a b c one' && app.pane.path === A && says === 'Open in a new tab', [tabs(), says]);
+    says = ole([dirs[3], A + '\\top.txt', dirs[4]], r(1)[0] + 2); await settle(); ok('several dropped between two tabs open there, without the files', tabs() === 'a d e b c one' && app.pane.path === dirs[3] && says === 'Open in 2 new tabs', [tabs(), says]);
+    ole([A + '\\top.txt'], r(5)[2] + 60); await settle(); ok('a file dropped there does nothing', tabs() === 'a d e b c one' && app.exists(A + '\\top.txt'), tabs());
+    app.mkdir([A + '\\lifted']); ole([A + '\\lifted'], mid(r(4))[0]); await app.sleep(800); ok('the middle of a tab still moves it into that folder', app.exists(dirs[2] + '\\lifted') && app.pane.tabs.length === 6, tabs());
+    await app.trash([dirs[2] + '\\lifted']);
+    app.pane.tabs = dirs.slice(0, 3).map((p, i) => ({ path: p, current: i === 0 })); await settle(); app.test('group', 'new', [0, 1], 'Work'); await settle();
+    ole([A], r(1)[0] + 2); await settle(); ok('between two tabs of a group it joins them', tabs() === 'a:Work one:Work b:Work c', tabs()); app.pane.tabs = [{ path: B }]; await settle();
   });
   await step('toolbars', async () => {
     app.pane.go(A); await settle(); let w = where();
@@ -75,8 +80,8 @@ const dirs = ['a', 'b', 'c', 'd', 'e'].map(n => R + '\\' + n);
     app.test('bars', 'drop', [B], ...mid(p[0].r)); ok('dropping on a drop-down puts it inside', items(1)[0].items[0].path === B && items(1).length === 3, items(1));
     app.pane.select(['top.txt']); ok('a program button fills in the files', app.test('bars', 'command', 1, 1).join('|') === ['tool.exe', '-a', A + '\\top.txt', A + '\\x'].join('|'), app.test('bars', 'command', 1, 1));
     app.pane.select([]); ok('and says when none are selected', /Select/.test(app.test('bars', 'command', 1, 1)), app.test('bars', 'command', 1, 1));
-    const id = app.test('group', 'new', [0], 'Trip')[0].id; app.test('group', 'save', id); app.test('group', 'close', id); await settle(); ok('a group saved to the toolbar', items(1)[3].type === 'tabs' && items(1)[3].tabs.length === 1, items(1)[3]);
-    app.test('bars', 'press', 1, 3); await settle(); ok('opens again from there', app.test('group')[0].name === 'Trip', app.test('group')); app.test('bars', 'press', 1, 3); await settle(); ok('but only once', app.test('group').length === 1, app.test('group'));
+    bars[1].items = items(1).concat([{ type: 'tabs', name: 'Trip', tabs: [{ path: A }] }]); app.settings.set('bars', bars);  // saved by an older version
+    app.test('bars', 'press', 1, 3); await settle(); ok('a group on a toolbar opens', app.test('group')[0].name === 'Trip', app.test('group')); app.test('bars', 'press', 1, 3); await settle(); ok('but only once', app.test('group').length === 1, app.test('group'));
     bars[1].items = [{ type: 'act', id: 'preview' }, { type: 'act', id: 'up' }]; app.settings.set('bars', bars); ok('a button for a command that is gone is left out', items(1).length === 1, items(1));
     app.settings.set('bars', null); app.pane.go(A + '\\deep'); await settle(); w = where(); p = w.buttons.filter(q => q.bar === 1);
     let says = app.test('bars', 'ole', [B], p[2].r[0] + 1, y); ok('drag a folder to the toolbar', items(1)[2].path === B && says === 'Add to Bookmarks', [says, items(1).slice(0, 4)]);
@@ -137,20 +142,15 @@ const dirs = ['a', 'b', 'c', 'd', 'e'].map(n => R + '\\' + n);
     app.test('mouse', ...mid(where().buttons.filter(q => q.bar === 1)[0].r), end(), y); ok('from another toolbar too', ids() === 'undo,copy,cut,gap,dual', ids());
     app.test('bars', 'custom', false); app.settings.set('bars', was);
   });
-  await step('Directory Opus', async () => {
-    const icon = (r, n) => app.test('bars', 'icon', r, n), usual = JSON.stringify(app.settings.get('bars', null));
-    app.button({ label: 'TestTool', run: () => {} }); app.test('command', 'Bring over Directory Opus\u2026'); await app.sleep(300); app.test('press', 0);
-    for (let i = 0; i < 80 && app.settings.get('iconSet', '') !== 'opus'; i++) await app.sleep(50); await app.sleep(200);
-    const b = items(0), f = items(1);
-    ok('its toolbar comes over', b.map(x => x.type + ':' + (x.id || x.name || '')).join() === 'menu:view,act:dual,sep:,act:flat,folder:More things,search:,button:TestTool', b);
-    ok('so does a menu with a program in it', b[4].items.length === 2 && b[4].items[0].id === 'undo' && /notepad\.exe" \{files\}$/i.test(b[4].items[1].command) && b[4].icon === 'set:opus.folder' && /explorer\.exe$/i.test(b[6].icon), b);
-    ok('favorites come over with their names', f.length === 4 && f[0].name === 'A & B' && f[0].path === F + '\\A' && f[1].path === 'shell:RecycleBinFolder' && f[2].path === '' && f[3].items[0].path === F + '\\B', f);
-    ok('what has no match is named', /Burn a disc/.test(JSON.stringify(state())), state().panel);
+  await step('icon sets', async () => {
+    const icon = (r, n) => app.test('bars', 'icon', r, n);
+    ok('no icon set at first', icon('set:dual', 20) === null, icon('set:dual', 20));
+    app.settings.set('iconSet', F + '\\Icons');
     ok('icons use the closest sheet as it is', String(icon('set:dual', 20)) === '22,22,FFC80000' && String(icon('set:dual', 30)) === '32,32,FFC80000' && String(icon('set:Sort by', 25)) === '25,25,FF0000C8', [icon('set:dual', 20), icon('set:dual', 30), icon('set:Sort by', 25)]);
     app.settings.set('theme', 'light'); ok('and change with the theme', String(icon('set:dual', 20)) === '22,22,FF640000', icon('set:dual', 20)); app.settings.set('theme', 'dark');
     ok('icons come from programs and pictures too', icon(app.env('WINDIR') + '\\explorer.exe', 20)[0] === 20 && String(icon(F + '\\Pics\\a.png', 20)) === '20,15,FF5C8CBE' && icon('set:nothing', 20) === null && icon(F + '\\none.png', 20) === null, [icon(app.env('WINDIR') + '\\explorer.exe', 20), icon(F + '\\Pics\\a.png', 20)]);
-    snap('opus'); app.test('command', 'Bring over Directory Opus\u2026'); await app.sleep(200); app.test('press', 1); await app.sleep(200);
-    ok('and everything can go back', JSON.stringify(app.settings.get('bars', null)) === usual && app.settings.get('iconSet', '') === '' && icon('set:dual', 20) === null, app.settings.get('bars', null));
+    snap('icons'); app.settings.set('iconSet', '');
+    ok('and Tandem\'s own come back', icon('set:dual', 20) === null, icon('set:dual', 20));
   });
   lines.push(bad ? bad + ' FAILED' : 'All passed');
   app.writeText(OUT + '\\bars.txt', lines.join('\r\n'));

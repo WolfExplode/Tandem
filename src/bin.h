@@ -2,7 +2,6 @@
 #pragma once
 #include <sddl.h>
 constexpr const wchar_t* kBinPlace = L"shell:RecycleBinFolder";
-wstring PlaceOf(const Tab& t) { return t.bin ? kBinPlace : t.path; }  // what a bookmark of this tab goes to
 
 // Every drive keeps deleted files in a hidden folder per user: $R... is the file, and $I... beside it notes where it was, its size and when it went.
 // Each entry has the file's present address for a name, the folder it came from as its folder, and its old name as the label.

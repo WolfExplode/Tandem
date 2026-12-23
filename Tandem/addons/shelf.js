@@ -16,5 +16,4 @@ app.command({ title: 'Copy the shelf here', key: 'Ctrl+Shift+V', group: G, run: 
 app.command({ title: 'Move the shelf here', group: G, run: () => here(true) });
 app.command({ title: 'Take off the shelf', group: G, run: () => { const s = {}; app.pane.paths.forEach(p => { s[p.toLowerCase()] = 1; }); const l = get().filter(p => !s[p.toLowerCase()]); put(l); app.toast(say(l.length) + ' left on the shelf'); } });
 app.command({ title: 'Empty the shelf', group: G, run: () => { put([]); app.toast('The shelf is empty. The files stay where they are.'); } });
-app.menu({ label: 'Put on the shelf', when: items => items.length > 0, run: items => add(items.map(i => i.path)) });
 app.status(() => { const n = app.store.get('files', []).length; return n ? 'Shelf: ' + n : ''; });

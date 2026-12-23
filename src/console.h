@@ -178,11 +178,25 @@ bool OpenInConsole(const wstring& file, const vector<wstring>& more, const wstri
     Toast(err);
     return true;
 }
-void OpenShell(const wstring& dir = L"", const wstring& with = L"") {
+wstring ShellCommand() { return setJ[L"shell"].str(L"powershell.exe -NoLogo"); }
+wstring ShellTitle() {  // what menus call the usual shell
+    int n = 0;
+    LPWSTR* v = CommandLineToArgvW(ShellCommand().c_str(), &n);
+    wstring s = v && n ? Lower(Leaf(v[0])) : L"";
+    LocalFree(v);
+    if (s.size() > 4 && Ext(s) == L".exe") s.resize(s.size() - 4);
+    return s == L"powershell" || s == L"pwsh" ? L"PowerShell" : s == L"cmd" ? L"Command Prompt" : s;
+}
+bool testCtrl = false;
+bool CtrlHeld() { return testCtrl || GetKeyState(VK_CONTROL) < 0; }
+void OpenAdminShell(const wstring& dir, const wstring& command);
+// In the console, or as administrator in a window of its own: Windows keeps those apart from programs with fewer rights.
+void OpenShell(const wstring& dir = L"", const wstring& with = L"", bool admin = false) {
+    wstring sh = with.empty() ? ShellCommand() : with, err;
+    if (admin && !Elevated()) { OpenAdminShell(dir.empty() ? A().t().path : dir, sh); return; }
     RunOpts o;
     o.cwd = dir;
     int n = 0;
-    wstring sh = with.empty() ? setJ[L"shell"].str(L"powershell.exe -NoLogo") : with, err;
     if (LPWSTR* v = CommandLineToArgvW(sh.c_str(), &n)) { o.args.assign(v, v + n); LocalFree(v); }
     if (!o.args.empty()) o.title = Leaf(o.args[0]);
     if (o.title.size() > 4 && Ext(o.title) == L".exe") o.title.resize(o.title.size() - 4);
@@ -276,7 +290,7 @@ void PaintDockBar(HDC dc, const std::function<bool(const RECT&)>& isHot) {
     word(L"Hide", L"Ctrl+J opens it again. Tools stay open and programs keep running", C::dim, [](bool) { HideDock(); });
     if (!front && shown && !shown->done) word(shown->stopped && shown->in ? L"Stop now" : L"Stop", shown->stopped ? L"End it without waiting" : shown->in ? L"Presses Ctrl+C, and ends the program if it is still there after 3 seconds" : L"Ends the program", C::warn, [](bool) { StopRun(shown); });
     if (std::any_of(runs.begin(), runs.end(), [](auto& r) { return r->done && r->term; })) word(L"Close finished", L"", C::dim, [](bool) { CloseFinished(); });
-    word(L"New shell", L"PowerShell in this folder", C::dim, [](bool) { OpenShell(); });
+    word(ShellTitle(), L"Opens in this folder. Ctrl+click for administrator", C::dim, [](bool ctrl) { OpenShell(L"", L"", ctrl); });
     int ox = dockBar.left + S(6);
     auto chip = [&](const wstring& s, int w, bool on, COLORREF ink) {
         RECT q{ ox, dockBar.top + S(4), ox + w, dockBar.bottom - S(3) }, x{ q.right - S(20), q.top, q.right, q.bottom };
@@ -345,12 +359,12 @@ void ConMenu(POINT at) {
     add(1, L"Copy\tCtrl+C", CV.a != CV.b); add(2, L"Copy everything"); add(3, L"Copy the command"); add(4, L"Paste\tCtrl+V", ConLive()); add(5, L"Select all");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     add(6, L"Clear"); add(7, L"Stop", !r->done); add(8, L"Close", r->done || r->how == How::App);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr); add(9, L"New shell"); add(10, L"Close finished programs", std::any_of(runs.begin(), runs.end(), [](auto& r) { return r->done && r->term; })); add(11, L"Hide the bottom panel\tCtrl+J");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr); add(9, ShellTitle().c_str()); if (ShellTitle() != L"Command Prompt") add(12, L"Command Prompt"); add(10, L"Close finished programs", std::any_of(runs.begin(), runs.end(), [](auto& r) { return r->done && r->term; })); add(11, L"Hide the bottom panel\tCtrl+J");
     int c = ShowMenu(m, at, true);
     DestroyMenu(m);
     if (r != shown) return;
     if (c == 1) ConCopy(); else if (c == 2) SetClip(r->term->all()); else if (c == 3) SetClip(r->command); else if (c == 4) ConPaste(); else if (c == 5) ConAll();
-    else if (c == 6) { r->term->clear(); CV.a = CV.b = {}; ConSync(); } else if (c == 7) StopRun(r); else if (c == 8) CloseRun(r); else if (c == 9) OpenShell(); else if (c == 10) CloseFinished(); else if (c == 11) HideDock();
+    else if (c == 6) { r->term->clear(); CV.a = CV.b = {}; ConSync(); } else if (c == 7) StopRun(r); else if (c == 8) CloseRun(r); else if (c == 9) OpenShell(L"", L"", CtrlHeld()); else if (c == 12) OpenShell(L"", L"cmd.exe", CtrlHeld()); else if (c == 10) CloseFinished(); else if (c == 11) HideDock();
 }
 TermPos ConAt(int x, int y, bool round) {
     auto& t = *shown->term;

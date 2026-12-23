@@ -7,10 +7,15 @@ const finish = () => { const bad = lines.filter(l => l.startsWith('FAIL')).lengt
   if (app.store.get('lines', null)) {
     await app.sleep(1500);
     ok('it starts again with the same tabs', tabs() === '\\A,\\B,\\Look' && app.pane.tabs[1].current, tabs());
+    const d = app.test('tools');
+    ok('the tools are open again, with the same one in view', d.tabs.join() === 'Find files,Create several folders,Git' && d.front === 'Create several folders' && d.up, d);
+    ok('and as tall', d.tall === app.store.get('tall', 0), [d.tall, app.store.get('tall', 0)]);
     ok('the new copy has nothing to update to', !ready(), app.test('where').update);
     return finish();
   }
   app.test('show', 1500, 900); app.pane.tabs = ['A', 'B', 'Look'].map((n, i) => ({ path: F + '\\' + n, current: i === 1 }));
+  ['Find files', 'Create several folders', 'Git'].forEach(t => app.test('command', t)); app.panel({ title: 'Halfway', fields: [{ key: 'a' }] });
+  app.store.set('tall', app.test('tools', 'show', 'Create several folders').tall);
   await app.sleep(5000); ok('no Update button without a new version', !ready(), app.test('where').update);
   await app.run(['cmd', '/c', 'ren', exe, 'Tandem.old.exe'], { show: 'hidden' }); await app.sleep(2500); ok('nor while the program is missing', !ready());
   await app.run(['powershell', '-NoProfile', '-Command', "Copy-Item '" + exe.replace('Tandem.exe', 'Tandem.old.exe') + "' '" + exe + "'; (Get-Item '" + exe + "').LastWriteTime = Get-Date"], { show: 'hidden' });

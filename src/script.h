@@ -7,7 +7,7 @@
 
 inline const wchar_t* kPrelude = LR"JS(
 (function (g) {
-  var cbs = {}, next = 1;
+  var cbs = {}, next = 1 + Math.floor(Math.random() * 2000) * 1000000;  // a late reply to addons from before a reload finds nothing here
   function reg(f) { if (typeof f !== 'function') return 0; cbs[next] = f; return next++; }
   g.__call = function (id, json) {
     var f = cbs[id]; if (!f) return 'null';
@@ -28,12 +28,21 @@ inline const wchar_t* kPrelude = LR"JS(
       native.apply(null, a);
     });
   }
+  // The line of the addon that asked for something. Of several, the outermost: where its own helper was called, not the helper.
+  function line(id) {
+    var at = 0, k = '(' + id + '.js:';
+    try { throw new Error(); } catch (e) {
+      String(e.stack).split('\n').forEach(function (l) { var i = l.lastIndexOf(k); if (i >= 0 && l.indexOf('at Global code') < 0) at = parseInt(l.slice(i + k.length), 10) || at; });
+    }
+    return at;
+  }
   function pane(which) {
     return {
       get path() { return native('pane.path', which); },
       get shown() { return native('pane.shown', which); },
       get selected() { return native('pane.items', which, true); },
       get items() { return native('pane.items', which, false); },
+      get focused() { return native('pane.focused', which); },
       get paths() { return this.selected.map(function (i) { return i.path; }); },
       go: function (p, o) { return native('pane.go', which, p, !!(o && o.newTab)); },
       select: function (names) { native('pane.select', which, [].concat(names)); },
@@ -50,15 +59,20 @@ inline const wchar_t* kPrelude = LR"JS(
     var app = {
       name: id,
       pane: pane(0), other: pane(1),
-      button: function (o) { native('reg.button', id, o.label || '', o.icon || '', o.tip || '', reg(o.run), reg(o.ctrl)); },
-      command: function (o) { native('reg.command', id, o.title, o.key || '', reg(o.run), o.group || ''); },
+      button: function (o) { native('reg.button', id, o.label || '', o.icon || '', o.tip || '', reg(o.run), reg(o.ctrl), line(id), o.source || ''); },
+      command: function (o) { native('reg.command', id, o.title, o.key || '', reg(o.run), o.group || '', line(id), o.source || ''); },
       menu: function (o) { native('reg.menu', id, o.label, reg(o.when), reg(o.run), o.group || ''); },
       quick: function (o) { native('reg.quick', id, o.key, o.title || '', reg(o.run)); },
       search: function (o) {
         native('reg.search', id, o.hint || 'Search in {folder}', reg(o.run), reg(o.menu));
         return { set hint(t) { native('search.hint', String(t)); } };
       },
-      status: function (f) { native('reg.status', id, reg(f)); },
+      status: function (f, o) { native('reg.status', id, reg(f), reg(o && o.click)); },
+      refreshStatus: function () { native('status.now'); },
+      marks: function (m) { native('marks', id, m || {}); },
+      watch: function (paths, f) { native('watch', id, [].concat(paths || []), reg(f)); },
+      get showing() { return native('showing'); },
+      exec: function (args, o) { return later('exec', [].concat(args).map(String), o || {}); },
       section: function (o) {
         var c = native('reg.section', id, o.title, reg(o.when), reg(function (items, token) {
           new Promise(function (ok) { ok(o.rows(items)); }).then(function (r) {
@@ -88,12 +102,19 @@ inline const wchar_t* kPrelude = LR"JS(
           show: function (keys, on) { native('panel.show', no, [].concat(keys), on !== false); },
           button: function (i, o) { native('panel.button', no, i, o); },
           rows: function (r) { native('panel.rows', no, r); },
+          view: function (k, o) { native('panel.view', no, k, o); },
+          picked: function (k) { return native('panel.picked', no, k) || []; },
+          look: function (k, o) { native('panel.look', no, k, o); },
+          focus: function (k) { native('panel.focus', no, k); },
+          front: function () { native('panel.front', no); },
+          get seen() { return native('panel.seen', no) === true; },
           close: function () { native('panel.close', no); }
         };
         function run(f, v) { if (!f) return; var r = f(v, p); if (r && typeof r.then === 'function') r.then(null, report); }
         var bs = o.buttons || [];
-        no = native('panel.open', { title: o.title, height: o.height, fields: o.fields || [], buttons: bs.map(function (b) { return b.label; }) },
-          reg(function (i, v) { run(bs[i].run, v); }), reg(function (v) { run(o.change, v); }), reg(function () { if (o.close) o.close(); }), reg(o.cell && function (k, v) { var r = o.cell(k, v, p); if (r && typeof r.then === 'function') r.then(null, report); }), o.rows || null, id);
+        no = native('panel.open', { title: o.title, height: o.height, fields: o.fields || [], views: o.views, buttons: bs.map(function (b) { return b.label; }) },
+          reg(function (i, v) { run(bs[i].run, v); }), reg(function (v) { run(o.change, v); }), reg(function () { if (o.close) o.close(); }), reg(o.cell && function (k, v) { var r = o.cell(k, v, p); if (r && typeof r.then === 'function') r.then(null, report); }), o.rows || null, id,
+          reg(o.view && function (what, k, ids, more) { var r = o.view(what, k, ids, more, p); if (r && typeof r.then === 'function') r.then(null, report); }));
         run(o.change, p.values);
         return p;
       },
@@ -144,6 +165,7 @@ inline const wchar_t* kPrelude = LR"JS(
       copy: function (paths, dir) { return later('fileop', 'copy', [].concat(paths), dir); },
       move: function (paths, dir) { return later('fileop', 'move', [].concat(paths), dir); },
       trash: function (paths) { return later('fileop', 'trash', [].concat(paths), ''); },
+      pipe: function (name, text) { return native('pipe', name, String(text)); },
       env: function (n) { return native('env', n); },
       formatSize: function (n) { return native('fmtsize', n); },
       folderSize: function (p) { return later('foldersize', p); },

@@ -17,7 +17,7 @@ function show(v, p) {
 }
 app.command({ title: 'Fill details from file names', group: 'Details and labels', run: () => {
   panel = app.panel({
-    title: 'Details from file names',
+    title: 'Fill details from file names',
     fields: [{ key: 'pattern', label: 'Names look like', value: app.store.get('pattern', COMMON[0]), hint: COMMON[0] }],
     change: show, close: () => { panel = null; },
     buttons: [{ label: 'Save details', run: async (v, p) => {

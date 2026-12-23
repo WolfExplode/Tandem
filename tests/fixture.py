@@ -1,8 +1,9 @@
 """Creates the throwaway folder used by tests/run.js."""
-import sys, os, shutil, struct, time, wave, zlib, pathlib
+import sys, os, shutil, stat, struct, time, wave, zlib, pathlib
 root = pathlib.Path(sys.argv[1])
 assert root.name == 'tandem-fixture'
-if root.exists(): shutil.rmtree(root)
+def writable(remove, path, error): os.chmod(path, stat.S_IWRITE); remove(path)  # Git makes its files read-only, which stops Windows deleting them
+if root.exists(): shutil.rmtree(root, onerror=writable)
 now = time.time()
 def put(rel, data=b'x', days=0):
     p = root / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(data); os.utime(p, (now - days * 86400,) * 2)
@@ -46,27 +47,16 @@ try:  # a photo that says where it was taken
     from PIL import Image
     im = Image.new('RGB', (80, 60), (40, 120, 90)); e = im.getexif(); e[0x0110] = 'Camera X'; g = e.get_ifd(0x8825); g.update({1: 'N', 2: (51.0, 30.0, 0.0), 3: 'W', 4: (0.0, 7.0, 30.0)}); im.save(root / 'Media' / 'place.jpg', exif=e)
 except ImportError: pass
-# a made-up Directory Opus setup; its icons are plain squares
-import io, zipfile
+import io, json, zipfile
+# an icon set of plain squares
 def sheet(size):  # four across; dark ones above, light ones below
     dark, light = [(200, 0, 0), (0, 200, 0), (0, 0, 200), (200, 200, 0)], [(100, 0, 0), (0, 100, 0), (0, 0, 100), (100, 100, 0)]
     raw = b''.join(b'\0' + b''.join(bytes(c) * size for c in row) for row in (dark, light) for _ in range(size))
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size * 4, size * 2, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
-icons = ''.join(f'<icon col="{i + 1}" row="2" name="{n}">\t<dark col="{i + 1}" row="1" /></icon>\n' for i, n in enumerate(('dualdisplay', 'view', 'sortby', 'folder')))
-z = io.BytesIO()
-with zipfile.ZipFile(z, 'w') as a:
-    a.writestr('set.xml', '<?xml version="2.0" encoding="UTF-8"?>\n<iconset name="Test"><set filename="s_22.png" size="small" width="22" height="22"><dpi base="100"><scale factor="150" filename="s_32.PNG" width="32" height="32" /></dpi>\n' + icons + '</set></iconset>')
-    for s in (22, 32): a.writestr(f's_{s}.png', sheet(s))
-put('Opus/Icons/Test.dis', z.getvalue())
-b = lambda label, icon, cmd, at='display="both"', more='': f'<button {at}><label>{label}</label><icon1>{icon}</icon1>{more}<function type="normal">' + ''.join(f'<instruction>{c}</instruction>' for c in cmd) + '</function></button>\n'
-put('Opus/Buttons/Mine.dop', ('\ufeff<?xml version="1.0" encoding="UTF-8"?>\n<toolbar><buttons type="menu">'
-    + '<button display="both" type="menu"><label>&amp;View</label><icon1>#view</icon1>' + b('x', '#x', ['Set VIEW=List']) + '</button>' + b('Two', '#dualdisplay', ['Set DUAL=Toggle'], 'display="icon" separate="yes"')
-    + '<button display="icon" type="menu_button"><icon1>#flat</icon1><function><instruction>@toggle:if Set FLATVIEW=Toggle</instruction></function>' + b('Off', '#x', ['Set FLATVIEW=Off']) + '</button>'
-    + '<button display="both" type="menu"><label>Mo&amp;re things</label><icon1>#folder</icon1>' + b('&amp;Undo', '#undo', ['Undo']) + b('Edit it', '#x', ['&quot;/windows\\notepad.exe&quot; {allfilepath$}']) + '</button>'
-    + b('Find', '', ['Go QUERYFIELD']) + b('Test_Tool', '/windows/explorer.exe,0', ['Test_Tool'], 'display="icon"') + b('Burn a disc', '#x', ['BurnCD']) + '</buttons></toolbar>').encode())
-put('Opus/ConfigFiles/favorites.ofv', ('\ufeff<?xml version="1.0" encoding="UTF-8"?>\n<favorites><folder label="Favorites Bar"><path label="A &amp; B"><dir><pathstring>' + str(root / 'A') + '</pathstring></dir></path><path label="Bin"><dir><pidl>?AAAAFAAfeEDwX2SBUBsQnwgAqgAvlU4AAA==</pidl></dir></path>'
-    '<path label="PC"><dir><pidl>?AAAAFAAfUOBP0CDqOmkQotgIACswMJ0AAA==</pidl></dir></path><folder label="In"><path label="B"><dir><pathstring>' + str(root / 'B') + '</pathstring></dir></path></folder></folder></favorites>').encode())
+names = ('dual', 'view', 'Sort by', 'folder')
+for s in (22, 32): put(f'Icons/s_{s}.png', sheet(s))
+put('Icons/icons.json', json.dumps({'sheets': [{'file': f's_{s}.png', 'size': s} for s in (22, 32)], 'icons': {n: [i + 1, 2] for i, n in enumerate(names)}, 'dark': {n: [i + 1, 1] for i, n in enumerate(names)}}).encode())
 shutil.copytree(root / 'Media', root / 'Look')  # for the pictures, while the tests change the other one
 # for the search rules: a PDF whose sentence is broken over two lines, a Word file whose words are split into pieces, and plain text
 def pdf(*lines):

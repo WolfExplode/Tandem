@@ -62,7 +62,7 @@ const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pa
   });
   await step('synchronize', async () => {
     const l = put('sync-l', { 'new.txt': 'n', 'changed.txt': 'longer text', 'same.txt': 's' }), r = put('sync-r', { 'changed.txt': 'old', 'extra.txt': 'e' }); put('sync-l\\dir\\deep', { 'x.txt': 'x' }); app.mkdir(l + '\\hollow');
-    await app.copyAs([[l + '\\same.txt', r + '\\same.txt']]); await go(l); app.other.go(r); await settle();
+    await app.copyAs([[l + '\\same.txt', r + '\\same.txt']]); ok('a clash never asks in a test', await app.copyAs([[l + '\\same.txt', r + '\\same.txt']]) === true); await go(l); app.other.go(r); await settle();
     app.test('command', 'Synchronize folders'); app.test('press', 0); await until(() => /to copy/.test(state().status));
     ok('compare', /^3 to copy, 1 to replace/.test(state().status) && /replace  changed\.txt/.test(state().text) && !has(r + '\\new.txt'), [state().status, state().text]);
     app.test('press', 1); await until(() => /^Done|Stopped/.test(state().status));
@@ -97,6 +97,23 @@ const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pa
     app.test('command', 'Folder listing'); app.test('fill', { full: true, format: 'Spreadsheet (CSV)' }); await until(() => /lines/.test(state().status)); ok('folder listing', /big\.txt",3000000,/.test(state().text), state().text);
     const odd = put('odd & [x]', { "it's \u5fc3 100%.txt": 'odd' }); await go(T, ['odd & [x]']); app.test('item', 'Compress to zip'); await until(() => has(odd + '.zip') && /Made/.test(state().toast), 15000);
     await go(T, ['odd & [x].zip']); app.test('item', 'Extract to a new folder'); ok('zip and extract, odd names', await until(() => read(odd + ' 2\\odd & [x]\\it\'s \u5fc3 100%.txt') === 'odd', 15000), names());
+    await go(T, ['odd & [x]']); app.test('item', 'Compress to 7z'); await until(() => has(odd + '.7z') && /Made/.test(state().toast), 15000);
+    await go(T, ['odd & [x].7z']); app.test('item', 'Extract to a new folder'); ok('7z and extract', await until(() => read(odd + ' 3\\odd & [x]\\it\'s \u5fc3 100%.txt') === 'odd', 15000), names());
+    const reg = (...a) => app.exec([app.env('SystemRoot') + '\\System32\\reg.exe'].concat(a)), K = 'HKCU\\Software\\TandemTests\\7-Zip', O = K + '\\Compression\\Options\\7z';
+    put('seven', { 'big.txt': new Array(300001).join('0123456789') });  // 7-Zip shrinks its memory for small files
+    const made = async () => { await go(T, ['seven']); const was = names(); app.test('item', 'Compress to 7z'); await until(() => /^Made/.test(state().toast) && names().length > was.length, 15000); const f = names().filter(n => was.indexOf(n) < 0)[0]; const l = await app.run([app.env('ProgramFiles') + '\\7-Zip\\7z.exe', 'l', '-slt', '-spd', '--', T + '\\' + f], { show: 'hidden' }); await app.trash([T + '\\' + f]); await settle(); return (l.output.match(/^Method = \S+/gm) || []).map(x => x.slice(9)).pop(); };
+    if (app.env('SEVENZIP_KEY') !== K) ok('the tests have 7-Zip settings of their own', false, app.env('SEVENZIP_KEY'));
+    else {
+      let m = await made(); ok('7z without saved settings', /^LZMA2/.test(m), m);
+      for (const [n, t, v] of [['Level', 'DWORD', 7], ['Method', 'SZ', 'PPMd'], ['Dictionary', 'DWORD', 1 << 24], ['Order', 'DWORD', 9], ['BlockSize', 'DWORD', 27], ['NumThreads', 'DWORD', 2], ['MemUse64', 'SZ', '80%'], ['Options', 'SZ', 'tc=on']]) await reg('add', O, '/v', n, '/t', 'REG_' + t, '/d', String(v), '/f');
+      m = await made(); ok('7z uses the settings last used in 7-Zip', m === 'PPMD:o9:mem24', m);
+      await reg('add', O, '/v', 'Method', '/t', 'REG_SZ', '/d', 'Copy', '/f'); m = await made(); ok('settings that do not suit the method are left out', m === 'Copy', m);
+      await reg('delete', 'HKCU\\Software\\TandemTests', '/f');
+    }
+    const tgz = T + '\\pack.tar.gz'; await app.run([app.env('SystemRoot') + '\\System32\\tar.exe', '-czf', tgz, '-C', T, 'odd & [x]'], { show: 'hidden' });
+    await go(T, ['pack.tar.gz']); app.test('item', 'Extract to a new folder'); await until(() => /Extracted pack/.test(state().toast), 15000);
+    const mv = put('mv', { 'one.txt': '1', 'two.txt': '2' }); await go(mv, ['one.txt', 'two.txt']); app.test('answer', 'Both'); app.test('command', 'Move into a new folder\u2026'); ok('move into a new folder', await until(() => has(mv + '\\Both\\one.txt') && has(mv + '\\Both\\two.txt') && !has(mv + '\\one.txt')), app.list(mv).map(i => i.name));
+    ok('tar.gz unpacks in one go', has(T + '\\pack\\odd & [x]') && app.list(T + '\\pack').length === 1, has(T + '\\pack') && app.list(T + '\\pack').map(i => i.name));
   });
   await step('labels', async () => {
     const d = put('lab', { 'l.txt': 'l' }); await go(d, ['l.txt']); ok('label', app.test('item', 'Green') && state().marks.join() === 'l.txt', state().marks);

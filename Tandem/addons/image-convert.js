@@ -2,7 +2,7 @@
 const PIC = /^\.(png|jpe?g|jfif|bmp|gif|tiff?|webp|heic|avif|ico)$/i;
 const pics = (items) => items.filter(i => !i.isDir && PIC.test(i.ext));
 const open = () => app.panel({
-  title: 'Convert pictures',
+  title: 'Convert, resize or rotate',
   fields: [
     { key: 'type', label: 'Save as', type: 'choice', options: ['Same type', 'jpg', 'png', 'bmp', 'gif', 'tif'], value: 'jpg' },
     { key: 'width', label: 'Fit width (px)', type: 'number', hint: 'keep' },

@@ -183,6 +183,7 @@ struct OpSink : IFileOperationProgressSink {
 // CopyAs and MoveAs take exact source and target paths, creating folders as needed.
 // Copies to one drive wait for each other, which is faster than running them side by side.
 inline std::function<void()> g_queued;
+inline bool g_noDialogs = false;  // for the tests: they must never put a window on the desktop, or wait for an answer
 inline std::mutex& DriveLine(const wstring& path) {
     static std::mutex all;
     static std::map<wstring, std::mutex> lines;
@@ -213,6 +214,7 @@ inline void FileOp(HWND owner, Op op, vector<wstring> src, wstring dest, std::fu
             if (op == Op::Trash) fl = FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING;
             if (op == Op::Erase) fl = 0;
             if (op == Op::Copy && !src.empty() && SameText(Parent(src[0]), dest)) fl |= FOF_RENAMEONCOLLISION;  // copying onto itself makes a second copy
+            if (g_noDialogs) fl = (fl & ~FOF_WANTNUKEWARNING) | FOF_NO_UI;
             bool pairs = op == Op::CopyAs || op == Op::MoveAs, needDest = op == Op::Copy || op == Op::Move;
             HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&fo));
             if (SUCCEEDED(hr)) { if (owner) fo->SetOwnerWindow(owner); fo->SetOperationFlags(fl); }

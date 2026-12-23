@@ -64,6 +64,6 @@ struct Menu {
     }
 };
 // The menu of a folder, a drive, This PC, the Recycle Bin or a file; the same wherever one of them is shown.
-void PlaceEntries(Menu& k, int pi, const wstring& path, bool mark = true);
+void PlaceEntries(Menu& k, int pi, const wstring& path, bool full = true);
 void PlaceMenu(int pi, const wstring& path, POINT q);
 void CopyText(const wstring& s, const wstring& say);

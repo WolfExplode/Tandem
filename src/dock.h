@@ -21,6 +21,7 @@ bool IsPicture(const wstring& x) { static const std::set<wstring> s{ L".png", L"
 constexpr int PANEL_TOP = 36, PANEL_ROW = 30;
 #include "soft.h"
 #include "rows.h"
+#include "views.h"
 
 J PanelValues(const ToolPanel& tp) {
     J r = J::Object();
@@ -59,7 +60,7 @@ void CloseTool(int id, bool replaced) {
     if (tips) DestroyWindow(tips);
     tools.erase(at);
     StopJobs(owner);
-    if (!replaced && !P[0].tabs.empty()) Layout();
+    if (!replaced && !P[0].tabs.empty()) { Layout(); SaveSoon(); }
     if (js && cb) js->Call(cb, J::Array());
 }
 // The height that shows all the fields under each other, for panels where rows need the space beside them.
@@ -68,6 +69,7 @@ void PlacePanel(ToolPanel& tp) {
     RECT r;
     GetClientRect(tp.h, &r);
     if (r.right < 10) return;
+    if (!tp.views.empty()) { PlaceViews(tp, r); return; }
     auto at = [](HWND h, int x, int y, int w, int hh) { if (h) SetWindowPos(h, nullptr, x, y, std::max(1, w), std::max(1, hh), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS); };
     HDC dc = GetDC(tp.h);
     int x = r.right;
@@ -107,6 +109,7 @@ void PlacePanel(ToolPanel& tp) {
 void ThemePanel(ToolPanel& tp) {
     for (auto& f : tp.f) { Themed(f.h, f.type == L"choice" ? L"DarkMode_CFD" : L"DarkMode_Explorer"); if (f.more) Themed(f.more); }
     for (HWND h : tp.btns) Themed(h);
+    for (auto& v : tp.views) { Themed(v->h, L"DarkMode_Explorer"); InvalidateRect(v->h, nullptr, FALSE); }
     ThemeRows(tp);
     if (tp.pre) Themed(tp.pre);
     InvalidateRect(tp.h, nullptr, TRUE);
@@ -136,7 +139,9 @@ LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int e = r.right;
             for (HWND b : tp.btns) if (GetWindowLongW(b, GWL_STYLE) & WS_VISIBLE) { RECT q; GetWindowRect(b, &q); MapWindowPoints(nullptr, tp.h, (POINT*)&q, 2); e = std::min(e, (int)q.left); }
             for (auto& f : tp.f) if (f.box.right) Round(d, f.box, S(6), C::field, GetFocus() == f.h ? C::accent : C::line);
-            Text(d, tp.status, { S(12), 0, e - S(12), S(PANEL_TOP) }, fUi, C::accent);
+            for (size_t i = 0, n = 0; i < tp.views.size(); i++) if (!tp.views[i]->away) { if (n++) Fill(d, { tp.views[i]->box.left - S(VIEW_GAP) / 2 - 1, tp.views[i]->box.top, tp.views[i]->box.left - S(VIEW_GAP) / 2, tp.views[i]->box.bottom }, C::line); }
+            if (!tp.views.empty()) Fill(d, { 0, S(PANEL_TOP), r.right, S(PANEL_TOP) + 1 }, C::line);
+            Text(d, tp.status, tp.views.empty() ? RECT{ S(12), 0, e - S(12), S(PANEL_TOP) } : tp.say, fUi, C::accent);
         });
         EndPaint(h, &ps);
         return 0;
@@ -161,7 +166,18 @@ LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (!tp.busy && l && (code == EN_CHANGE || code == CBN_SELCHANGE || (code == BN_CLICKED && id >= 300))) SetTimer(h, 1, 180, nullptr);
         return 0;
     }
-    case WM_NOTIFY: if (((NMHDR*)l)->code == NM_CUSTOMDRAW) return DrawSoft(*(NMCUSTOMDRAW*)l, !tp.btns.empty() && ((NMHDR*)l)->hwndFrom == tp.btns[0], std::any_of(tp.f.begin(), tp.f.end(), [&](auto& f) { return f.type == L"button" && f.h == ((NMHDR*)l)->hwndFrom; })); return 0;
+    case WM_SETCURSOR: { POINT q; GetCursorPos(&q); ScreenToClient(h, &q); if ((HWND)w == h && ViewEdge(tp, q) >= 0) { SetCursor(LoadCursor(nullptr, IDC_SIZEWE)); return TRUE; } break; }
+    case WM_LBUTTONDOWN: tp.drag = ViewEdge(tp, { GET_X_LPARAM(l), GET_Y_LPARAM(l) }); if (tp.drag >= 0) SetCapture(h); return 0;
+    case WM_MOUSEMOVE: if (tp.drag >= 0 && GetCapture() == h) DragViewEdge(tp, tp.drag, GET_X_LPARAM(l)); return 0;
+    case WM_LBUTTONUP: if (tp.drag >= 0) {
+        J all = J::Object();
+        for (auto& v : tp.views) all.set(v->key.c_str(), v->share);
+        TellView(tp, *tp.views[tp.drag], L"size", {}, all);
+        tp.drag = -1;
+        ReleaseCapture();
+    } return 0;
+    case WM_NOTIFY: if (((NMHDR*)l)->code == NM_CUSTOMDRAW && !tp.views.empty()) for (auto& f : tp.f) if (f.type == L"button" && f.h == ((NMHDR*)l)->hwndFrom) return DrawSoft(*(NMCUSTOMDRAW*)l, f.main, !f.main && f.at.find(L':') == wstring::npos, false, f.on, f.plain);
+        if (((NMHDR*)l)->code == NM_CUSTOMDRAW) return DrawSoft(*(NMCUSTOMDRAW*)l, !tp.btns.empty() && ((NMHDR*)l)->hwndFrom == tp.btns[0], std::any_of(tp.f.begin(), tp.f.end(), [&](auto& f) { return f.type == L"button" && f.h == ((NMHDR*)l)->hwndFrom; })); return 0;
     case WM_TIMER: KillTimer(h, 1); if (js && tp.change) js->Call(tp.change, J::Array().push(PanelValues(tp))); return 0;
     }
     return DefWindowProcW(h, m, w, l);
@@ -181,7 +197,7 @@ J PanelOp(const wstring& op, const J& a) {
         for (size_t i = 0; i < tools.size(); i++) if (tools[i]->title == tp.title && tools[i]->owner == tp.owner) { slot = i; CloseTool(tools[i]->id, true); break; }
         tools.insert(tools.begin() + std::min(slot, tools.size()), std::move(made));
         tp.h = CreateWindowExW(WS_EX_CONTROLPARENT, L"TandemPanel", L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 10, 10, wnd, nullptr, hInst, nullptr);
-        tp.press = a.at(1).i(); tp.change = a.at(2).i(); tp.closed = a.at(3).i(); tp.cell = a.at(4).i();
+        tp.press = a.at(1).i(); tp.change = a.at(2).i(); tp.closed = a.at(3).i(); tp.cell = a.at(4).i(); tp.view = a.at(7).i();
         tp.busy = true;
         auto mk = [&](const wchar_t* cls, const wstring& text, DWORD st, int id, DWORD ex = 0) { HWND h = CreateWindowExW(ex, cls, text.c_str(), WS_CHILD | WS_VISIBLE | st, 0, 0, 10, 10, tp.h, (HMENU)(INT_PTR)id, hInst, nullptr); SendMessageW(h, WM_SETFONT, (WPARAM)fUi, 0); return h; };
         int id = 300;
@@ -189,6 +205,7 @@ J PanelOp(const wstring& op, const J& a) {
             PanelField p{ f[L"key"].str(), f[L"type"].str(L"text") };
             bool chk = p.type == L"check", area = p.type == L"area";
             p.away = f[L"hidden"].b();
+            p.at = f[L"at"].str(); p.hint = f[L"hint"].str(); p.main = f[L"main"].b(); p.on = f[L"on"].b(); p.plain = f[L"plain"].b();
             p.label = mk(L"STATIC", p.type == L"button" ? L"" : f[L"label"].str(p.key), SS_LEFTNOWORDWRAP | SS_NOPREFIX | (chk ? SS_NOTIFY : 0), 250);
             if (chk) p.h = mk(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, id++);
             else if (p.type == L"button") p.h = mk(L"BUTTON", L"", WS_TABSTOP, id++);
@@ -196,6 +213,7 @@ J PanelOp(const wstring& op, const J& a) {
             else p.h = mk(L"EDIT", L"", WS_TABSTOP | (area ? ES_MULTILINE | ES_WANTRETURN | WS_VSCROLL | ES_AUTOVSCROLL : ES_AUTOHSCROLL), id++);
             if (p.type == L"folder") p.more = mk(L"BUTTON", L"\u2026", WS_TABSTOP, id++);
             if (!chk && p.type != L"choice" && p.type != L"button" && !area) SendMessageW(p.h, EM_SETCUEBANNER, TRUE, (LPARAM)f[L"hint"].str().c_str());
+            if (o[L"views"].t == J::Arr && (p.type == L"text" || area)) SetWindowSubclass(p.h, SoftBox, 2, 0);
             tp.f.push_back(p);
             PanelSet(tp, p.key, f[L"value"]);
             tp.busy = true;
@@ -204,12 +222,19 @@ J PanelOp(const wstring& op, const J& a) {
         SendMessageW(tp.pre, WM_SETFONT, (WPARAM)fMono, 0);
         SendMessageW(tp.pre, EM_SETLIMITTEXT, 0, 0);
         SendMessageW(tp.pre, EM_SETMARGINS, EC_LEFTMARGIN, S(8));
+        for (auto& x : o[L"views"].a) {
+            auto v = std::make_unique<PanelView>();
+            v->key = x[L"key"].str(); v->share = std::max(.05, x[L"share"].num(1)); v->code = x[L"code"].b(); v->many = x[L"many"].b(true); v->paths = x[L"paths"].b(); v->away = x[L"hidden"].b(); v->empty = x[L"empty"].str();
+            v->h = CreateWindowExW(0, L"TandemView", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | (v->code ? WS_HSCROLL : 0) | (v->away ? 0 : WS_VISIBLE), 0, 0, 10, 10, tp.h, nullptr, hInst, nullptr);
+            tp.views.push_back(std::move(v));
+        }
         int b = 100;
         for (auto& s : o[L"buttons"].list()) tp.btns.push_back(mk(L"BUTTON", s, WS_TABSTOP, b)), b++;
         ThemePanel(tp);
         tp.busy = false;
         if (a.at(5).t == J::Arr) SetRows(tp, a.at(5));
         ShowDock(&tp);
+        if (!tp.views.empty()) { SetFocus(tp.views[0]->h); return tp.id; }
         if (!FocusRow(tp)) for (auto& f : tp.f) if (f.type != L"check" && (f.type != L"folder" || tp.f.size() < 2)) { SetFocus(f.h); SendMessageW(f.h, EM_SETSEL, 0, -1); break; }
         return tp.id;
     }
@@ -220,8 +245,30 @@ J PanelOp(const wstring& op, const J& a) {
     if (op == L"panel.values") return PanelValues(tp);
     if (op == L"panel.set") PanelSet(tp, a.at(1).str(), a.at(2));
     if (op == L"panel.rows") { SetRows(tp, a.at(1)); PlacePanel(tp); FocusRow(tp); }
+    if (op == L"panel.view") {
+        auto* v = ViewByKey(tp, a.at(1).str());
+        if (!v) return Fail(L"This panel has no view called \"" + a.at(1).str() + L"\"");
+        FillView(tp, *v, a.at(2));
+    }
+    if (op == L"panel.picked") { auto* v = ViewByKey(tp, a.at(1).str()); return v ? ToJ(PickedIn(*v)) : J::Array(); }
+    if (op == L"panel.look") for (auto& f : tp.f) if (f.key == a.at(1).str()) {
+        const J& o = a.at(2);
+        if (o[L"main"].t == J::Bool) f.main = o[L"main"].b();
+        if (o[L"on"].t == J::Bool) f.on = o[L"on"].b();
+        if (o[L"off"].t == J::Bool) EnableWindow(f.h, !o[L"off"].b());
+        if (o[L"label"].t == J::Str && WinText(f.h) != o[L"label"].s) { SetWindowTextW(f.h, o[L"label"].s.c_str()); PlacePanel(tp); }
+        InvalidateRect(f.h, nullptr, FALSE);
+    }
+    if (op == L"panel.seen") return J(seen);
+    if (op == L"panel.front") { ShowDock(&tp); return J(); }
+    if (op == L"panel.focus") {
+        if (!seen) return J();
+        if (auto* v = ViewByKey(tp, a.at(1).str())) SetFocus(v->h);
+        for (auto& f : tp.f) if (f.key == a.at(1).str()) SetFocus(f.h);
+    }
     if (op == L"panel.show") {
         auto keys = a.at(1).list();
+        for (auto& v : tp.views) if (std::find(keys.begin(), keys.end(), v->key) != keys.end()) v->away = !a.at(2).b(true);
         for (auto& f : tp.f) if (std::find(keys.begin(), keys.end(), f.key) != keys.end()) f.away = !a.at(2).b(true);
         tp.fit = true;
         if (seen) Layout();
@@ -244,9 +291,34 @@ J PanelOp(const wstring& op, const J& a) {
     if (op == L"panel.close") CloseTool(tp.id);
     return J();
 }
+// What the bottom panel holds, for the next start. Programs in the console end with Tandem, so only the tools come back.
+J DockState() {
+    J d, ts = J::Array();
+    for (auto& t : tools) { J x; ts.push(x.set(L"addon", t->owner).set(L"title", t->title).set(L"fit", J(t->fit)).set(L"front", J(t.get() == front))); }
+    return d.set(L"on", J(dockOn)).set(L"shut", J(dockShut)).set(L"console", J(conOpen)).set(L"tools", ts);
+}
+// A tool is opened again by its addon's command of the same name. Those without one, such as a question halfway through something, stay closed.
+void RestoreDock(const J& d) {
+    if (d.t != J::Obj) return;
+    int seen = 0;
+    bool wanted = false;  // a tool was in view, rather than the console
+    for (auto& x : d[L"tools"].a) {
+        wstring addon = x[L"addon"].str(), title = x[L"title"].str();
+        wanted |= x[L"front"].b();
+        for (auto& c : vector<Command>(commands)) if (js && c.owner == addon && c.title.substr(0, c.title.find(L'\t')) == title) { js->Call(c.cb, J::Array()); break; }
+        for (auto& t : tools) if (t->owner == addon && t->title == title) { t->fit = x[L"fit"].b(true); if (x[L"front"].b()) seen = t->id; }
+    }
+    conOpen = d[L"console"].b();
+    front = seen ? ToolById(seen) : wanted && !conOpen && !tools.empty() ? tools.back().get() : nullptr;
+    dockOn = d[L"on"].b() && (front || conOpen || !wanted);
+    dockShut = dockOn && d[L"shut"].b();
+    Layout();
+}
 void MakeDock() {
     WNDCLASSEXW rc{ sizeof rc, CS_HREDRAW | CS_VREDRAW, RowsProc, 0, 0, hInst, nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"TandemRows" };
     RegisterClassExW(&rc);
     WNDCLASSEXW wc{ sizeof wc, CS_HREDRAW | CS_VREDRAW, PanelProc, 0, 0, hInst, nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"TandemPanel" };
     RegisterClassExW(&wc);
+    WNDCLASSEXW vc{ sizeof vc, CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS, ViewProc, 0, 0, hInst, nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"TandemView" };
+    RegisterClassExW(&vc);
 }
