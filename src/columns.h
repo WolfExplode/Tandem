@@ -2,6 +2,7 @@
 #pragma once
 #include "files.h"
 #include <bcrypt.h>
+#include <execution>
 #include <propsys.h>
 #include <propvarutil.h>
 
@@ -184,7 +185,7 @@ inline void Organize(vector<Entry>& v, const wstring& base, int sort, bool desc,
         int c = x.has && y.has ? (x.num < y.num ? -1 : x.num > y.num) : StrCmpLogicalW(x.text.c_str(), y.text.c_str());
         return down ? -c : c;
     };
-    std::sort(ix.begin(), ix.end(), [&](int a, int b) {
+    auto before = [&](int a, int b) {
         if (groupBy >= 0) {
             int c = k[a].rank - k[b].rank;
             if (!c) c = StrCmpLogicalW(k[a].label.c_str(), k[b].label.c_str());
@@ -196,7 +197,8 @@ inline void Organize(vector<Entry>& v, const wstring& base, int sort, bool desc,
         if (c) return c < 0;
         c = StrCmpLogicalW(v[a].name.c_str(), v[b].name.c_str());
         return c ? c < 0 : a < b;
-    });
+    };
+    if (ix.size() > 3000) std::sort(std::execution::par, ix.begin(), ix.end(), before); else std::sort(ix.begin(), ix.end(), before);
     vector<Entry> r;
     r.reserve(v.size());
     for (int i : ix) {

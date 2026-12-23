@@ -22,6 +22,8 @@ inline bool Rooted(const wstring& name) { return name.size() > 1 && (name[1] == 
 inline wstring At(const wstring& base, const Entry& e) { return Rooted(e.name) ? e.name : Join(e.dir.empty() ? base : e.dir, e.name); }
 // Is "path" this folder or somewhere inside it? "" is This PC, which holds everything.
 inline bool Under(const wstring& path, const wstring& root) { return root.empty() || SameText(path, root) || (path.size() > root.size() && SameText(path.substr(0, root.size()), root) && (root.back() == L'\\' || path[root.size()] == L'\\')); }
+// Left out unless hidden files are shown. Names like .gitignore only are if Windows needs them itself.
+inline bool Unseen(DWORD attr, const wstring& name) { return (attr & FILE_ATTRIBUTE_HIDDEN) && (name[0] != L'.' || (attr & FILE_ATTRIBUTE_SYSTEM)); }
 inline bool ListFolder(const wstring& path, bool hidden, vector<Entry>& out, DWORD& err) {
     WIN32_FIND_DATAW f;
     HANDLE h = FindFirstFileExW(LongPath(Join(path, L"*")).c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -31,8 +33,7 @@ inline bool ListFolder(const wstring& path, bool hidden, vector<Entry>& out, DWO
     }
     do {
         if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
-        if (!hidden && (f.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) && f.cFileName[0] != L'.') continue;
-        if (!hidden && (f.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) && (f.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM)) continue;
+        if (!hidden && Unseen(f.dwFileAttributes, f.cFileName)) continue;
         Entry e;
         e.name = f.cFileName;
         e.size = (uint64_t)f.nFileSizeHigh << 32 | f.nFileSizeLow;
@@ -71,23 +72,6 @@ inline int DateGroup(const FILETIME& f, const FILETIME& now) {
 }
 inline void SortByName(vector<Entry>& v) {
     std::sort(v.begin(), v.end(), [](const Entry& a, const Entry& b) { return a.isDir() != b.isDir() ? a.isDir() : StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0; });
-}
-inline uint64_t FolderSize(const wstring& root, const std::atomic<bool>& stop, uint64_t* files = nullptr, uint64_t* dirs = nullptr) {
-    uint64_t total = 0;
-    vector<wstring> todo{ root };
-    while (!todo.empty() && !stop) {
-        wstring d = std::move(todo.back());
-        todo.pop_back();
-        WIN32_FIND_DATAW f;
-        HANDLE h = FindFirstFileExW(LongPath(Join(d, L"*")).c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        do {
-            if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { total += (uint64_t)f.nFileSizeHigh << 32 | f.nFileSizeLow; if (files) ++*files; }
-            else if (wcscmp(f.cFileName, L".") && wcscmp(f.cFileName, L"..")) { if (dirs) ++*dirs; if (!(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) todo.push_back(Join(d, f.cFileName)); }
-        } while (!stop && FindNextFileW(h, &f));
-        FindClose(h);
-    }
-    return total;
 }
 
 // ---------- thumbnails ----------
@@ -510,16 +494,18 @@ struct EvList { DWORD total, count, offset, request, sort; };
 struct EvItem { DWORD flags, off; };
 #pragma pack(pop)
 // match: 1 case, 2 whole words, 4 full path, 16 accents
-inline bool EverythingQuery(HWND reply, const wstring& q, DWORD max, DWORD id, DWORD match = 0) {
-    HWND ev = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr);
-    if (!ev) return false;
+inline bool EverythingAsk(HWND ev, HWND reply, const wstring& q, DWORD max, DWORD id, DWORD match, DWORD request) {
     vector<char> b(sizeof(EvQuery) + (q.size() + 1) * 2);
-    EvQuery h{ (DWORD)(UINT_PTR)reply, id, match, 0, max, 0x1 | 0x2 | 0x10 | 0x40 | 0x100, 1 };
+    EvQuery h{ (DWORD)(UINT_PTR)reply, id, match, 0, max, request, 1 };
     memcpy(b.data(), &h, sizeof h);
     memcpy(b.data() + sizeof h, q.c_str(), (q.size() + 1) * 2);
     COPYDATASTRUCT cd{ 18, (DWORD)b.size(), b.data() };
     DWORD_PTR res = 0;
     return SendMessageTimeoutW(ev, WM_COPYDATA, (WPARAM)reply, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &res) && res;
+}
+inline bool EverythingQuery(HWND reply, const wstring& q, DWORD max, DWORD id, DWORD match = 0) {
+    HWND ev = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr);
+    return ev && EverythingAsk(ev, reply, q, max, id, match, 0x1 | 0x2 | 0x10 | 0x40 | 0x100);
 }
 inline vector<Entry> EverythingParse(const COPYDATASTRUCT* cd) {
     vector<Entry> r;
@@ -556,4 +542,210 @@ inline vector<Entry> EverythingParse(const COPYDATASTRUCT* cd) {
         r.push_back(std::move(e));
     }
     return r;
+}
+
+// ---------- reading many folders at once ----------
+// Runs through a tree with several threads. Each has a visitor of its own from "make", called with a folder and the list to add its subfolders to.
+// "halt" ends it early, but only between folders.
+template <class T, class Make> void EachFolder(vector<T> todo, const std::function<bool()>& halt, Make make) {
+    {  // most trees are small, and done before others could help
+        auto visit = make();
+        vector<T> found;
+        for (ULONGLONG end = GetTickCount64() + 10; !todo.empty() && !halt() && GetTickCount64() < end;) {
+            T d = std::move(todo.back());
+            todo.pop_back();
+            found.clear();
+            visit(d, found);
+            for (auto& f : found) todo.push_back(std::move(f));
+        }
+    }
+    if (todo.empty() || halt()) return;
+    static std::atomic<int> helpers{ 0 };  // shared by all the trees being read
+    const int most = std::clamp((int)std::thread::hardware_concurrency() - 1, 1, 15);
+    std::mutex mx;
+    std::condition_variable cv;
+    int busy = 0;
+    auto work = [&] {
+        auto visit = make();
+        vector<T> found;
+        std::unique_lock l(mx);
+        for (;;) {
+            cv.wait(l, [&] { return !todo.empty() || !busy; });
+            if (todo.empty() || halt()) break;
+            T d = std::move(todo.back());
+            todo.pop_back();
+            busy++;
+            l.unlock();
+            found.clear();
+            visit(d, found);
+            l.lock();
+            busy--;
+            for (auto& f : found) todo.push_back(std::move(f));
+            if (!found.empty() || !busy) cv.notify_all();
+        }
+        todo.clear();  // all done, or halted: nobody needs to wait for more
+        cv.notify_all();
+    };
+    vector<std::thread> team;
+    while (helpers.fetch_add(1) < most) team.emplace_back([&] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); work(); helpers--; });
+    helpers--;  // the one that didn't fit
+    work();
+    for (auto& t : team) t.join();
+}
+// Reads a tree ahead of someone who goes through it in browsing order: a folder, then what is in it. "tidy" sorts each folder.
+class ReadAhead {
+    struct Node { wstring path; vector<Entry> v; int state = 0; };  // 0 waiting, 1 being read, 2 ready
+    using P = std::shared_ptr<Node>;
+    std::mutex mx;
+    std::condition_variable work, ready;
+    std::unordered_map<wstring, P> nodes;
+    vector<P> todo;
+    vector<std::thread> team;
+    size_t held = 0;
+    bool over = false, hidden;
+    std::function<void(vector<Entry>&, const wstring&)> tidy;
+    void Read(const P& n, std::unique_lock<std::mutex>& l) {
+        n->state = 1;
+        l.unlock();
+        DWORD err = 0;
+        ListFolder(n->path, hidden, n->v, err);
+        tidy(n->v, n->path);
+        l.lock();
+        Next(n->path, n->v);
+        held += n->v.size();
+        n->state = 2;
+        ready.notify_all();
+    }
+    void Next(const wstring& path, const vector<Entry>& v) {
+        for (auto e = v.rbegin(); e != v.rend(); ++e) if (Into(*e)) { auto k = std::make_shared<Node>(); k->path = Join(path, e->name); nodes[k->path] = k; todo.push_back(k); }  // the first one ends up last, so it is read next
+        work.notify_all();
+    }
+public:
+    static bool Into(const Entry& e) { return e.isDir() && !(e.attr & FILE_ATTRIBUTE_REPARSE_POINT); }
+    ReadAhead(bool hidden, std::function<void(vector<Entry>&, const wstring&)> tidy) : hidden(hidden), tidy(std::move(tidy)) {
+        for (int i = std::clamp((int)std::thread::hardware_concurrency() - 1, 1, 8); i; i--) team.emplace_back([this] {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            {
+                std::unique_lock l(mx);
+                for (;;) {
+                    work.wait(l, [&] { return over || (!todo.empty() && held < 200000); });  // no further ahead than a list can show
+                    if (over) break;
+                    P n = std::move(todo.back());
+                    todo.pop_back();
+                    if (!n->state) Read(n, l);
+                }
+            }
+            CoUninitialize();
+        });
+    }
+    void Start(const wstring& path, const vector<Entry>& v) { std::lock_guard l(mx); Next(path, v); }  // with a folder already read
+    ~ReadAhead() { { std::lock_guard l(mx); over = true; } work.notify_all(); for (auto& t : team) t.join(); }
+    vector<Entry> Take(const wstring& path) {
+        std::unique_lock l(mx);
+        P n;
+        if (auto it = nodes.find(path); it != nodes.end()) n = it->second; else { n = std::make_shared<Node>(); n->path = path; }
+        if (!n->state) Read(n, l);
+        ready.wait(l, [&] { return n->state == 2; });
+        nodes.erase(path);
+        held -= n->v.size();
+        work.notify_all();
+        return std::move(n->v);
+    }
+};
+
+// ---------- folder sizes ----------
+struct SizeSum { uint64_t size = 0, files = 0, dirs = 0; };
+// Asks Everything and waits for the answer, which "read" gets and says is good or not. Not for the UI thread.
+inline bool EverythingWait(const wstring& q, DWORD max, DWORD match, DWORD request, const std::atomic<bool>& stop, const std::function<bool(const COPYDATASTRUCT*)>& read) {
+    static std::timed_mutex turn;  // it answers one question at a time anyway
+    std::unique_lock l(turn, std::defer_lock);
+    for (int i = 0; !l.try_lock_for(std::chrono::milliseconds(50)); i++) if (stop || i > 60) return false;
+    HWND ev = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr);
+    if (!ev || stop) return false;
+    struct Reply { const std::function<bool(const COPYDATASTRUCT*)>& read; DWORD request; bool done = false, ok = false; } r{ read, request };
+    static const ATOM cls = [] {
+        WNDCLASSW k{};
+        k.lpszClassName = L"TandemReply";
+        k.hInstance = GetModuleHandleW(nullptr);
+        k.lpfnWndProc = [](HWND w, UINT m, WPARAM a, LPARAM b) -> LRESULT {
+            auto* r = (Reply*)GetWindowLongPtrW(w, GWLP_USERDATA);
+            if (m != WM_COPYDATA || !r) return DefWindowProcW(w, m, a, b);
+            auto* cd = (const COPYDATASTRUCT*)b;
+            auto* list = (const EvList*)cd->lpData;
+            r->done = true;
+            r->ok = cd->cbData >= sizeof(EvList) && list->request == r->request && (cd->cbData - sizeof(EvList)) / sizeof(EvItem) >= list->count && r->read(cd);
+            return TRUE;
+        };
+        return RegisterClassW(&k);
+    }();
+    HWND w = CreateWindowExW(0, MAKEINTATOM(cls), L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!w) return false;
+    SetWindowLongPtrW(w, GWLP_USERDATA, (LONG_PTR)&r);
+    ChangeWindowMessageFilterEx(w, WM_COPYDATA, MSGFLT_ALLOW, nullptr);  // Everything may have fewer rights than Tandem
+    if (EverythingAsk(ev, w, q, max, 1, match, request))
+        for (ULONGLONG end = GetTickCount64() + 3000; !r.done && !stop && GetTickCount64() < end;) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 20, QS_ALLINPUT);
+            MSG m;
+            while (PeekMessageW(&m, w, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        }
+    DestroyWindow(w);
+    return r.ok;
+}
+inline wstring EverythingUnder(const wstring& root) { return L"\"" + (root.back() == L'\\' ? root : root + L"\\") + L"\""; }  // what is inside a folder; needs the full path matched (4)
+// Adds up everything under a folder from Everything's index, which takes milliseconds however many files there are.
+// False when Everything isn't running, doesn't cover the folder, or doesn't keep sizes.
+inline bool EverythingSize(const wstring& root, const std::atomic<bool>& stop, SizeSum& sum) {
+    SizeSum r;
+    uint64_t unknown = 0;
+    // Matches the full path, accents included: "Cafe" is not "Café".
+    bool ok = EverythingWait(EverythingUnder(root), MAXDWORD, 4 | 16, 0x10, stop, [&](const COPYDATASTRUCT* cd) {
+        auto* base = (const char*)cd->lpData;
+        auto* list = (const EvList*)base;
+        if (list->count != list->total) return false;
+        auto* it = (const EvItem*)(list + 1);
+        for (DWORD i = 0; i < list->count; i++) {
+            if (it[i].flags & 1) { r.dirs++; continue; }
+            int64_t s;
+            if (it[i].off > cd->cbData - sizeof s) return false;
+            memcpy(&s, base + it[i].off, sizeof s);
+            r.files++;
+            if (s < 0) unknown++; else r.size += s;
+        }
+        return r.files + r.dirs && unknown <= r.files / 1000;  // a few files have no known size
+    });
+    if (ok) sum = r;
+    return ok;
+}
+inline void SizeOne(const wstring& d, const std::atomic<bool>& stop, SizeSum& sum, vector<wstring>& found) {
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileExW(LongPath(Join(d, L"*")).c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { sum.size += (uint64_t)f.nFileSizeHigh << 32 | f.nFileSizeLow; sum.files++; }
+        else if (wcscmp(f.cFileName, L".") && wcscmp(f.cFileName, L"..")) { sum.dirs++; if (!(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) found.push_back(Join(d, f.cFileName)); }
+    } while (!stop && FindNextFileW(h, &f));
+    FindClose(h);
+}
+// Small folders are read from the disk, which is exact. One that takes longer is looked up in Everything, or else read by several threads.
+inline uint64_t FolderSize(const wstring& root, const std::atomic<bool>& stop, uint64_t* files = nullptr, uint64_t* dirs = nullptr) {
+    SizeSum sum;
+    vector<wstring> todo{ root };
+    auto next = [&] { wstring d = std::move(todo.back()); todo.pop_back(); return d; };
+    for (ULONGLONG end = GetTickCount64() + 40; !todo.empty() && !stop && GetTickCount64() < end;) { wstring d = next(); SizeOne(d, stop, sum, todo); }
+    SizeSum ev;
+    // An index with less than was just seen on the disk is behind, or leaves folders out.
+    if (!todo.empty() && !stop && EverythingSize(root, stop, ev) && ev.files >= sum.files && ev.dirs >= sum.dirs && ev.size >= sum.size) { sum = ev; todo.clear(); }
+    if (!todo.empty() && !stop) {
+        std::mutex mx;
+        struct Part {
+            SizeSum& all; SizeSum mine; std::mutex& mx; const std::atomic<bool>& stop;
+            void operator()(const wstring& d, vector<wstring>& found) { SizeOne(d, stop, mine, found); }
+            ~Part() { std::lock_guard l(mx); all.size += mine.size; all.files += mine.files; all.dirs += mine.dirs; }
+        };
+        EachFolder(std::move(todo), [&] { return stop.load(); }, [&] { return Part{ sum, {}, mx, stop }; });
+    }
+    if (files) *files = sum.files;
+    if (dirs) *dirs = sum.dirs;
+    return sum.size;
 }

@@ -147,7 +147,7 @@ enum class Ed { None, Rename, Path, Quick, Search } edMode = Ed::None;
 int edPane = 0;
 wstring edTarget;
 bool edBusy = false, reloadWanted = false;
-Pool thumbPool(4), sizePool(2), propPool(2), factPool(2);
+Pool thumbPool(4), sizePool(4), propPool(2), factPool(2);
 std::map<wstring, int> widths;  // column key -> width
 struct Cached { Thumb t; std::list<wstring>::iterator it; bool ready = false; };
 std::unordered_map<wstring, Cached> cache;
@@ -459,20 +459,22 @@ void Load(Pane& p, Tab& t, bool keep) {
             vector<Dir> in(1);
             in[0].path = path;
             if (!ListFolder(path, hid, in[0].v, err)) L->error = WinError(err);
-            if (nested) Organize(in[0].v, path, sort, desc, -1, none, *stop, then); else SortByName(in[0].v);
+            auto tidy = [&](vector<Entry>& v, const wstring& at) { vector<wstring> no; if (nested) Organize(v, at, sort, desc, -1, no, *stop, then); else SortByName(v); };
+            tidy(in[0].v, path);
+            auto ahead = std::make_unique<ReadAhead>(hid, tidy);
+            ahead->Start(path, in[0].v);
             ULONGLONG t0 = GetTickCount64(), next = t0 + 300;
             while (!in.empty() && !*stop && !*enough) {
                 Dir& d = in.back();
                 if (d.at == d.v.size()) { in.pop_back(); continue; }
                 Entry e = std::move(d.v[d.at++]);
                 Dir kid;
-                bool into = e.isDir() && !(e.attr & FILE_ATTRIBUTE_REPARSE_POINT);
+                bool into = ReadAhead::Into(e);
                 if (into) kid.path = Join(d.path, e.name);
                 if (flat != Flat::Files || !e.isDir()) { e.dir = d.path; e.depth = nested ? std::min((int)in.size() - 1, 8) : 0; L->items.push_back(std::move(e)); }
                 if (L->items.size() >= 200000) { L->capped = true; break; }
                 if (!into) continue;
-                ListFolder(kid.path, hid, kid.v, err);
-                if (nested) Organize(kid.v, kid.path, sort, desc, -1, none, *stop, then); else SortByName(kid.v);
+                kid.v = ahead->Take(kid.path);
                 in.push_back(std::move(kid));
                 if (ULONGLONG now = GetTickCount64(); fresh && now > next && !L->items.empty()) {
                     auto part = std::make_shared<Loaded>(*L);
@@ -482,6 +484,7 @@ void Load(Pane& p, Tab& t, bool keep) {
                     next = GetTickCount64() + std::max<ULONGLONG>(400, (GetTickCount64() - now) * 6);
                 }
             }
+            ahead.reset();
             L->cut = *enough;
             L->ms = (int)(GetTickCount64() - t0);
             if (!nested) Organize(L->items, path, sort, desc, group, L->groups, *stop, then);

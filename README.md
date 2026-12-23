@@ -28,4 +28,4 @@ Needs Windows 10 or 11, Visual Studio 2022 with C++, and CMake.
 
 If Tandem is running, an Update button appears on its toolbar a few seconds after a build. It starts the new version with the same tabs.
 
-This creates `Tandem/Tandem.exe`, a single file with nothing to install. The search box needs [Everything](https://www.voidtools.com/) running.
+This creates `Tandem/Tandem.exe`, a single file with nothing to install. The search box needs [Everything](https://www.voidtools.com/) running. In big folders it also gives sizes and speeds up Find files; without it, the disk is read instead. Folders you exclude in Everything's options may be left out of both.

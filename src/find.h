@@ -5,7 +5,9 @@
 #include <filterr.h>
 #include <msopc.h>
 #include <propsys.h>
+#include <array>
 #include <cmath>
+#include <semaphore>
 #include <set>
 using Stop = std::shared_ptr<std::atomic<bool>>;
 
@@ -90,8 +92,23 @@ inline bool OfficeText(const wstring& path, wstring& out, const std::atomic<bool
     out = W(words);
     return !stop;
 }
-// False when the file can't be read as text.
-inline bool ReadWords(const wstring& path, wstring& text, const std::atomic<bool>& stop) {
+// Text as it was in the file, one byte for each character. Most files are like this, and are searched without being converted first.
+struct Bytes {
+    string raw;
+    static const std::array<wchar_t, 256>& Letters() {  // what each byte stands for
+        static const auto t = [] { std::array<wchar_t, 256> t{}; for (int i = 1; i < 256; i++) { char c = (char)i; if (MultiByteToWideChar(CP_ACP, 0, &c, 1, &t[i], 1) != 1) t[i] = (wchar_t)i; } t[0] = L' '; return t; }();
+        return t;
+    }
+    static bool Plain(const string& s) {  // nothing beyond ASCII
+        size_t i = 0;
+        for (uint64_t w; i + 8 <= s.size(); i += 8) { memcpy(&w, s.data() + i, 8); if (w & 0x8080808080808080ull) return false; }
+        for (; i < s.size(); i++) if (s[i] & 0x80) return false;
+        return true;
+    }
+    wstring Text() const { wstring r(raw.size(), 0); auto& t = Letters(); for (size_t i = 0; i < r.size(); i++) r[i] = t[(unsigned char)raw[i]]; return r; }
+};
+// False when the file can't be read as text. The text is in "text", or in "bytes" if that will do.
+inline bool ReadWords(const wstring& path, wstring& text, Bytes& bytes, const std::atomic<bool>& stop) {
     wstring x = Ext(path);
     static const std::set<wstring> office{ L".docx", L".docm", L".dotx", L".xlsx", L".xlsm", L".xltx", L".pptx", L".pptm", L".ppsx" }, other{ L".pdf", L".doc", L".xls", L".ppt", L".dot", L".pps", L".rtf", L".msg", L".odt", L".ods", L".odp", L".one", L".vsdx", L".epub", L".xps", L".oxps" };
     if (office.count(x)) return OfficeText(path, text, stop) || FilterText(path, x, text, stop);
@@ -100,7 +117,12 @@ inline bool ReadWords(const wstring& path, wstring& text, const std::atomic<bool
     if (!ReadAll(path, raw)) return false;
     if (raw.size() >= 2 && raw[0] == '\xFF' && raw[1] == '\xFE') text.assign((const wchar_t*)(raw.data() + 2), (raw.size() - 2) / 2);
     else if (raw.size() >= 2 && raw[0] == '\xFE' && raw[1] == '\xFF') { text.resize((raw.size() - 2) / 2); for (size_t i = 0; i < text.size(); i++) text[i] = (wchar_t)((unsigned char)raw[2 + i * 2] << 8 | (unsigned char)raw[3 + i * 2]); }
-    else text = W(raw, MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), (int)raw.size(), nullptr, 0) ? CP_UTF8 : CP_ACP);
+    else {
+        static const bool single = [] { CPINFO i{}; return GetCPInfo(CP_ACP, &i) && i.MaxCharSize == 1; }();
+        bool plain = Bytes::Plain(raw), utf8 = !plain && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), (int)raw.size(), nullptr, 0);
+        if (plain || (!utf8 && single)) { bytes.raw = std::move(raw); return true; }
+        text = W(raw, utf8 ? CP_UTF8 : CP_ACP);
+    }
     for (auto& c : text) if (!c) c = L' ';
     return true;
 }
@@ -109,8 +131,13 @@ inline bool ReadWords(const wstring& path, wstring& text, const std::atomic<bool
 inline wstring NoAccents(const wstring& s) {
     if (std::all_of(s.begin(), s.end(), [](wchar_t c) { return c < 0xC0; })) return s;
     int n = NormalizeString(NormalizationD, s.data(), (int)s.size(), nullptr, 0);
-    wstring r(std::max(n, 0), 0);
-    n = NormalizeString(NormalizationD, s.data(), (int)s.size(), r.data(), n);
+    wstring r;
+    for (int tries = 0; n > 0 && tries < 8; tries++) {  // the length is only a guess, and may turn out too short
+        r.resize(n);
+        n = NormalizeString(NormalizationD, s.data(), (int)s.size(), r.data(), (int)r.size());
+        if (n > 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER) break;
+        n = -n;
+    }
     if (n <= 0) return s;  // broken text can't be taken apart
     r.resize(n);
     std::erase_if(r, [](wchar_t c) { return c >= 0x300 && c <= 0x36F; });
@@ -180,6 +207,13 @@ struct Subject {
     bool hidden;
     int read = 0;  // 1: contents are in "text", -1: they can't be read
     wstring text;
+    Bytes bytes;            // instead of text, when not empty
+    wstring folded;         // the contents made ready for comparing, for rules that agree on how
+    int foldedFor = -1;
+    // Only a few large files are held in memory at once.
+    static std::counting_semaphore<>& Room() { static std::counting_semaphore<> s{ 4 }; return s; }
+    bool large = false;
+    ~Subject() { if (large) Room().release(); }
 };
 struct Rule {
     bool group = false, inside = false, flip = false, exact = false, whole = false, accents = false, number = false, date = false;
@@ -244,7 +278,29 @@ struct Rule {
     int TestText(const wstring& raw, bool contents) {
         if (is == L"empty") return Trim(raw).empty();
         if (is == L"regex") return re.test(accents ? raw : NoAccents(raw));
-        wstring s = Fold(OneLine(raw));
+        return Compare(Fold(OneLine(raw)), contents);
+    }
+    int TestContents(Subject& s) {
+        if (!s.bytes.raw.empty() && (is == L"empty" || is == L"regex")) { s.text = s.bytes.Text(); s.bytes.raw.clear(); }
+        if (is == L"empty" || is == L"regex") return TestText(s.text, true);
+        if (int how = accents * 2 + exact; s.foldedFor != how) {
+            s.folded = s.bytes.raw.empty() ? Fold(OneLine(s.text)) : FoldBytes(s.bytes.raw);
+            s.foldedFor = how;
+        }
+        return Compare(s.folded, true);
+    }
+    // The same as Fold(OneLine(text)), a letter at a time.
+    wstring FoldBytes(const string& raw) const {
+        std::array<wchar_t, 256> to;  // 0 leaves it out
+        for (int i = 0; i < 256; i++) { wstring c = OneLine(wstring(1, Bytes::Letters()[i])); c = Fold(c); to[i] = c.empty() ? 0 : c[0]; }
+        wstring r(raw.size(), 0);
+        size_t n = 0;
+        wchar_t last = 0;
+        for (unsigned char b : raw) { wchar_t c = to[b]; if (!c || (c == L' ' && last == L' ')) continue; r[n++] = last = c; }
+        r.resize(n);
+        return r;
+    }
+    int Compare(const wstring& s, bool contents) const {
         if (is == L"contains") return Has(s, value);
         if (is == L"equals") return s == value;
         if (is == L"starts") return s.rfind(value, 0) == 0;
@@ -257,6 +313,65 @@ struct Rule {
             if (w[0] == L' ') { wanted = true; some |= hit; }
         }
         return some || !wanted;
+    }
+    // A search for Everything that finds at least all that can pass, or "" if there is none. "narrow" is set if it leaves much out.
+    // Only plain letters are used, since the two may not agree on others.
+    wstring Hint(bool& narrow) const {
+        if (flip || inside) return L"";
+        if (group) {
+            wstring r;
+            if (match == L'o') return L"";
+            bool all = match == L'l', some = false;
+            for (auto& k : kids) {
+                bool n = false;
+                wstring h = k->Hint(n);
+                if (h.empty()) { if (all) continue; return L""; }
+                r += (r.empty() ? L"" : all ? L" " : L"|") + h;
+                some |= n;
+            }
+            narrow = some;
+            return r.empty() ? r : L"<" + r + L">";
+        }
+        if (what == L"is") return value == L"file" ? L"<file:>" : value == L"folder" ? L"<folder:>" : L"";
+        if (what == L"size" && (lo > 0 || hi < 1e18)) {
+            wstring r = L"file:";
+            if (lo > 0) r += L" size:>=" + std::to_wstring((uint64_t)std::min(lo, 1e18));
+            if (hi < 1e18) r += L" size:<=" + std::to_wstring((uint64_t)std::max(hi, 0.0));
+            narrow = true;
+            return L"<<" + r + L">|<file: size:unknown>>";
+        }
+        if (what == L"modified") {  // to the day, with room for time zones
+            wstring r;
+            for (bool from : { true, false }) if (double ms = from ? lo - 2 * 864e5 : hi + 2 * 864e5; ms > 0 && ms < 4e12) {
+                FILETIME f = FromMs(ms);
+                SYSTEMTIME t;
+                FileTimeToSystemTime(&f, &t);
+                wchar_t b[40];
+                swprintf_s(b, L"%sdm:%s%04d-%02d-%02d", r.empty() ? L"" : L" ", from ? L">=" : L"<=", t.wYear, t.wMonth, t.wDay);
+                r += b;
+            }
+            narrow = !r.empty();
+            return r.empty() ? r : L"<" + r + L">";
+        }
+        if (what != L"name" && what != L"stem" && what != L"path" && what != L"folder" && what != L"ext") return L"";
+        auto pieces = [&](const wstring& s) {
+            wstring r, p;
+            for (size_t i = 0; i <= s.size(); i++) {
+                wchar_t c = i < s.size() ? s[i] : L' ';
+                if (c > L' ' && c < 0x7F && !wcschr(L"\"*?:/<>|", c)) { p += c; continue; }
+                if (p.size() > 1) r += (r.empty() ? L"\"" : L" \"") + p + L"\"";
+                p.clear();
+            }
+            return r;
+        };
+        wstring r;
+        if (is == L"like") {
+            for (auto& w : words) { wstring p = pieces(what == L"ext" && !w.empty() && w[0] != L'*' ? L"." + w : w); if (p.empty()) return L""; r += (r.empty() ? L"<" : L"|<") + p + L">"; }
+        } else if (is == L"any" || is == L"all") {
+            for (auto& w : words) if (w[0] == L'+') if (wstring p = pieces(w.substr(1)); !p.empty()) r += (r.empty() ? L"" : L" ") + p;
+        } else if (is == L"contains" || is == L"equals" || is == L"starts" || is == L"ends") r = pieces(what == L"ext" && !value.empty() && (is == L"equals" || is == L"starts") ? L"." + value : value);
+        narrow = !r.empty();
+        return r.empty() ? r : L"<" + r + L">";
     }
     static wstring Target(const Subject& s) {
         if (!(s.e.attr & FILE_ATTRIBUTE_REPARSE_POINT)) return Ext(s.e.name) == L".lnk" ? ReadProp(s.full, L"System.Link.TargetParsingPath", s.stop).text : L"";
@@ -308,8 +423,12 @@ struct Rule {
         }
         if (what == L"contents") {
             if (e.isDir()) return -1;
-            if (!s.read) { s.read = ReadWords(s.full, s.text, s.stop) ? 1 : -1; if (s.read < 0 && !s.stop) s.unread++; }
-            return s.read < 0 ? -1 : TestText(s.text, true);
+            if (!s.read) {
+                if (e.size > (8u << 20) && !s.large) { Subject::Room().acquire(); s.large = true; }
+                s.read = ReadWords(s.full, s.text, s.bytes, s.stop) ? 1 : -1;
+                if (s.read < 0 && !s.stop) s.unread++;
+            }
+            return s.read < 0 ? -1 : TestContents(s);
         }
         if (what == L"name") return TestText(e.name, false);
         if (what == L"path") return TestText(s.full, false);
@@ -402,10 +521,11 @@ inline J FindFiles(const J& o, const Stop& stop, const std::unordered_map<wstrin
     std::atomic<size_t> found{ 0 };
     std::mutex mx, talk;
     std::condition_variable room, work;
-    struct Job { Entry e; wstring full; size_t base, n; };
+    struct Job { Entry e; wstring full; size_t base, n; };  // n: its place in a list that was given, or which folder to look in
     std::deque<Job> q;
     bool done = false;
-    vector<std::pair<size_t, J>> hits;
+    struct Hit { size_t n; wstring order; J item; };
+    vector<Hit> hits;
     ULONGLONG told = GetTickCount64();
     auto tell = [&](bool now) { std::unique_lock l(talk, std::try_to_lock); if (!l || !news || (!now && GetTickCount64() - told < 250)) return; told = GetTickCount64(); news({ looked, (int)std::min(found.load(), limit), unread }); };
     auto test = [&](Rule& rule, const Job& j) {
@@ -415,14 +535,18 @@ inline J FindFiles(const J& o, const Stop& stop, const std::unordered_map<wstrin
         if (ok && !*stop && found++ < limit) {
             J r;
             r.set(L"path", j.full).set(L"name", j.e.name).set(L"rel", j.full.substr(std::min(j.base, j.full.size()))).set(L"isDir", J(j.e.isDir())).set(L"size", (double)j.e.size).set(L"modified", ToMs(j.e.mt)).set(L"ext", j.e.isDir() ? L"" : Ext(j.e.name));
+            // By folder, whichever thread was first. A folder's own files come before those further in.
+            wstring dir = Parent(j.full) + L"\\", order;
+            std::replace(dir.begin(), dir.end(), L'\\', L'\x1');
+            order = Lower(dir + L'\x1' + j.e.name);
             std::lock_guard l(mx);
-            hits.emplace_back(j.n, std::move(r));
+            hits.push_back({ j.n, std::move(order), std::move(r) });
         }
         tell(false);
     };
     // Tests that open files are shared out. The rest are quicker than handing them over.
     vector<std::thread> crew;
-    if (first.cost >= 2) for (unsigned i = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 6u); i; i--) crew.emplace_back([&] {
+    if (first.cost >= 2) for (unsigned i = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 12u); i; i--) crew.emplace_back([&] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         {
@@ -441,10 +565,9 @@ inline J FindFiles(const J& o, const Stop& stop, const std::unordered_map<wstrin
         }
         CoUninitialize();
     });
-    size_t count = 0;
-    auto give = [&](Entry e, wstring full, size_t base) {
-        Job j{ std::move(e), std::move(full), base, count++ };
-        if (crew.empty()) return test(first, j);
+    auto give = [&](Rule& rule, Entry e, wstring full, size_t base, size_t n) {
+        Job j{ std::move(e), std::move(full), base, n };
+        if (crew.empty()) return test(rule, j);
         std::unique_lock l(mx);
         room.wait(l, [&] { return q.size() < 2000; });
         q.push_back(std::move(j));
@@ -455,6 +578,7 @@ inline J FindFiles(const J& o, const Stop& stop, const std::unordered_map<wstrin
     vector<wstring> roots;
     for (auto& r : o[L"dirs"].list()) if (auto d = CleanPath(r); !d.empty()) roots.push_back(d);
     auto cut = [](const wstring& base) { return base.size() + (base.back() != L'\\'); };
+    size_t count = 0;
     if (o[L"from"].t == J::Arr) {  // only these, and only those inside the folders if there are any
         for (auto& p : o[L"from"].list()) {
             if (*stop || found >= limit) break;
@@ -466,33 +590,107 @@ inline J FindFiles(const J& o, const Stop& stop, const std::unordered_map<wstrin
             if (out || !GetFileAttributesExW(LongPath(p).c_str(), GetFileExInfoStandard, &d) || (!hid && (d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN))) continue;
             Entry e;
             e.name = Leaf(p); e.attr = d.dwFileAttributes; e.mt = d.ftLastWriteTime; e.ct = d.ftCreationTime; e.size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
-            give(std::move(e), p, in == roots.end() ? 0 : cut(*in));
+            give(first, std::move(e), p, in == roots.end() ? 0 : cut(*in), count++);
         }
-    } else for (auto& base : roots) {
-        vector<wstring> todo{ base };
-        while (!todo.empty() && !*stop && found < limit) {
-            wstring d = std::move(todo.back());
-            todo.pop_back();
-            if (roots.size() > 1 && !seen.insert(Lower(d)).second) continue;  // one folder inside another
-            vector<Entry> v;
-            DWORD err = 0;
-            ListFolder(d, hid, v, err);
-            for (auto& e : v) {
-                if (*stop) break;
-                wstring full = Join(d, e.name);
-                int s = skip.test(e.name, full);
-                if (s == 2) continue;
-                if (e.isDir() && deep && !s && !(e.attr & FILE_ATTRIBUTE_REPARSE_POINT)) todo.push_back(full);
-                give(std::move(e), std::move(full), cut(base));
+    } else {
+        struct Dir { wstring path; size_t root; };
+        vector<Dir> todo;
+        for (size_t i = roots.size(); i; i--) todo.push_back({ roots[i - 1], i - 1 });
+        std::unordered_set<wstring> read;  // folders the walk has dealt with
+        std::mutex rm;
+        std::condition_variable walked;
+        std::atomic<bool> halt{ false };
+        std::atomic<uint64_t> files{ 0 };
+        bool finished = false;
+        auto visitor = [&] {
+            auto mine = std::make_shared<Rule>();
+            mine->Set(top);
+            return [&, mine](const Dir& d, vector<Dir>& into) {
+                { std::lock_guard l(rm); if (!read.insert(Lower(d.path)).second) return; }  // one folder inside another
+                vector<Entry> v;
+                DWORD err = 0;
+                ListFolder(d.path, hid, v, err);
+                for (auto& e : v) {
+                    if (*stop) break;
+                    if (!e.isDir()) files++;
+                    wstring full = Join(d.path, e.name);
+                    int s = skip.test(e.name, full);
+                    if (s == 2) continue;
+                    if (ReadAhead::Into(e) && deep && !s) into.push_back({ full, d.root });
+                    give(*mine, std::move(e), std::move(full), cut(roots[d.root]), d.root);
+                }
+            };
+        };
+        auto look = [&] { EachFolder(std::move(todo), [&] { return halt || *stop || found >= limit; }, visitor); };
+        // A small tree is done in no time. In a large one Everything may know what is worth a look, if the rules have something to go by.
+        bool narrow = false;
+        wstring hint = deep ? first.Hint(narrow) : L"";
+        std::thread walk;
+        if (narrow) walk = std::thread([&] {
+            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            look();
+            CoUninitialize();
+            { std::lock_guard l(rm); finished = true; }
+            walked.notify_all();
+        });
+        else look();
+        std::unique_lock l(rm);
+        if (narrow && !walked.wait_for(l, std::chrono::milliseconds(100), [&] { return finished; })) {
+            l.unlock();
+            vector<Entry> likely;
+            const uint64_t counted = files;
+            uint64_t known = 0;
+            bool ok = true;
+            for (auto& r : roots) {
+                // Does it know the folder, with sizes and dates, and at least as much as has been seen by now?
+                ok = ok && EverythingWait(L"file: " + EverythingUnder(r), 50, 4 | 16, 0x1 | 0x10 | 0x40, *stop, [&](const COPYDATASTRUCT* cd) {
+                    known += ((const EvList*)cd->lpData)->total;
+                    auto v = EverythingParse(cd);
+                    return std::any_of(v.begin(), v.end(), [](const Entry& e) { return e.size != UINT64_MAX && e.mt.dwHighDateTime && e.mt.dwHighDateTime != MAXDWORD; });
+                }) && EverythingWait(EverythingUnder(r) + L" " + hint, 20000, 4, 0x1 | 0x2 | 0x100, *stop, [&](const COPYDATASTRUCT* cd) {
+                    auto* list = (const EvList*)cd->lpData;
+                    if (list->count != list->total) return false;  // so many that the walk is as good
+                    auto v = EverythingParse(cd);
+                    if (v.size() != list->count) return false;
+                    for (auto& e : v) likely.push_back(std::move(e));
+                    return true;
+                });
             }
-        }
+            if (ok && known >= counted) {
+                halt = true;
+                walk.join();
+                std::unordered_map<wstring, bool> open;  // would the walk have gone into this folder?
+                std::function<bool(const wstring&, const wstring&)> enters = [&](const wstring& d, const wstring& root) {
+                    if (SameText(d, root)) return true;
+                    if (d.size() <= root.size()) return false;
+                    auto [it, fresh] = open.try_emplace(Lower(d), false);
+                    if (!fresh) return it->second;
+                    DWORD a = GetFileAttributesW(LongPath(d).c_str());
+                    bool yes = a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_REPARSE_POINT) && (hid || !Unseen(a, Leaf(d))) && !skip.test(Leaf(d), d) && enters(Parent(d), root);
+                    return open[Lower(d)] = yes;
+                };
+                for (auto& e : likely) {
+                    if (*stop || found >= limit) break;
+                    wstring p = Join(e.dir, e.name), up = Parent(p);
+                    if (read.count(Lower(up)) || !seen.insert(Lower(p)).second) continue;
+                    auto in = std::find_if(roots.begin(), roots.end(), [&](const wstring& r) { return !SameText(p, r) && Under(p, r) && enters(up, r); });
+                    WIN32_FILE_ATTRIBUTE_DATA d;
+                    if (in == roots.end() || skip.test(e.name, p) == 2 || !GetFileAttributesExW(LongPath(p).c_str(), GetFileExInfoStandard, &d) || (!hid && Unseen(d.dwFileAttributes, e.name))) continue;
+                    Entry x;
+                    x.name = e.name; x.attr = d.dwFileAttributes; x.mt = d.ftLastWriteTime; x.ct = d.ftCreationTime;
+                    if (!x.isDir()) x.size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
+                    give(first, std::move(x), p, cut(*in), in - roots.begin());
+                }
+            }
+        } else l.unlock();
+        if (walk.joinable()) walk.join();
     }
     { std::lock_guard l(mx); done = true; }
     work.notify_all();
     for (auto& t : crew) t.join();
-    std::sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    std::sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.n != b.n ? a.n < b.n : a.order < b.order; });
     tell(true);
     J r = J::Array();
-    for (auto& h : hits) r.push(std::move(h.second));
+    for (auto& h : hits) r.push(std::move(h.item));
     return r;
 }

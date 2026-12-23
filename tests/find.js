@@ -40,6 +40,16 @@ const byText = async (text, o) => { clear(); flip(); await fill(Object.assign({ 
     ok('mistakes are explained', /isn't a finished regular/.test(await says({ what: 'name', is: 'regex', value: '(' })) && /can't look at/.test(await says({ what: 'nam', value: '' })), await says({ what: 'nam', value: '' }));
     ok('a slow expression gives up', await f({ what: 'contents', is: 'regex', value: '(q+)+z' }).then(() => true));
   });
+  await step('many folders at once', async () => {
+    const M = app.env('TANDEM_OUT') + '\\many', want = [], dirs = [];
+    for (let i = 10; i < 40; i++) for (const d of ['d' + i, 'd' + i + '\\in', 'd' + i + '\\in\\deep']) dirs.push(d);
+    app.mkdir(dirs.map(d => M + '\\' + d)); for (const d of dirs) app.writeText(M + '\\' + d + '\\z' + d.length + '.txt', d);
+    for (let i = 10; i < 40; i++) want.push('d' + i, 'in', 'deep', 'z11.txt', 'z6.txt', 'z3.txt');
+    const all = await app.find({ dirs: M, kind: 'both' }), again = await app.find({ dirs: M, kind: 'both' }), rel = (r) => r.map(x => x.rel).join();
+    ok('every item once, in the same order each time', all.length === 180 && new Set(all.map(x => x.path)).size === 180 && rel(all) === rel(again), all.length);
+    same('two folders to look in keep their order', rel(await app.find({ dirs: [M + '\\d20', M + '\\d11'], names: 'z3*' })), 'z3.txt,z3.txt'); same('text in any of them', (await app.find({ dirs: M, contains: 'd25\\IN\\deep' })).map(x => x.rel).join(), 'd25\\in\\deep\\z11.txt');
+    app.pane.go(M); await settle(); app.pane.view = 'flat-grouped'; await settle(); same('flat view keeps browsing order', app.pane.items.map(i => i.name).join(), want.join()); app.pane.view = 'flat-off'; app.pane.go(F); await settle();
+  });
   await step('the panel', async () => {
     app.test('command', 'Find files'); await fill({ skip: 'x' }); await fill({ skip: '' }); await fill({ '1.v': '', '2.v': 'compare our algorithm' }); same('panel: contents', await find(), 'letter.docx,notes.txt,paper.pdf,utf16.txt');
     app.pane.go(F); await settle(); await fill({ '0.rule': true }); await fill({ '3.f': 'Size' }); await fill({ '3.op': 'less than' }); await fill({ '3.v': '70', '3.u': 'bytes' }); same('panel: another rule', await find(), 'notes.txt,utf16.txt');
