@@ -113,6 +113,9 @@ inline Thumb LoadThumb(const wstring& path, int px) {
         auto* p = (uint32_t*)ds.dsBm.bmBits;
         size_t n = (size_t)ds.dsBm.bmWidth * abs(ds.dsBm.bmHeight);
         if (std::none_of(p, p + n, [](uint32_t c) { return c >> 24; })) for (size_t i = 0; i < n; i++) p[i] |= 0xFF000000;
+        // Icons often come with plain alpha, but drawing needs colors already multiplied by it.
+        else if (std::any_of(p, p + n, [](uint32_t c) { uint32_t a = c >> 24; return (c >> 16 & 255) > a || (c >> 8 & 255) > a || (c & 255) > a; }))
+            for (size_t i = 0; i < n; i++) { uint32_t c = p[i], a = c >> 24; auto k = [&](int s) { return ((c >> s & 255) * a + 127) / 255 << s; }; p[i] = a << 24 | k(16) | k(8) | k(0); }
     }
     t.w = ds.dsBm.bmWidth;
     t.h = abs(ds.dsBm.bmHeight);
@@ -161,31 +164,87 @@ inline bool PasteInto(HWND w, const wstring& folder) {
     return ok;
 }
 
-enum class Op { Copy, Move, Trash, Erase };
+enum class Op { Copy, Move, Trash, Erase, CopyAs, MoveAs };
+using Pairs = vector<std::pair<wstring, wstring>>;
+struct OpLog { Pairs moved; vector<wstring> made; int replaced = 0; };
+// Keeps only the outermost items; what is inside a copied folder goes with it.
+inline void Outermost(OpLog& l) {
+    std::unordered_set<wstring> tops;
+    auto inside = [&](wstring p) { for (p = Parent(p); !p.empty(); p = Parent(p)) if (tops.count(Lower(p))) return true; return false; };
+    for (auto& m : l.made) tops.insert(Lower(m));
+    std::erase_if(l.made, [&](const wstring& m) { return inside(m); });
+    tops.clear();
+    for (auto& m : l.moved) tops.insert(Lower(m.first));
+    std::erase_if(l.moved, [&](const auto& m) { return inside(m.first); });
+}
+// Notes what an operation really did, so it can be undone.
+struct OpSink : IFileOperationProgressSink {
+    LONG n = 1;
+    OpLog log;
+    std::unordered_set<wstring> there;  // targets that existed already: undoing must never remove those
+    void Before(IShellItem* i, IShellItem* dir, LPCWSTR name) { wstring p = Join(Path(dir), name && *name ? wstring(name) : Leaf(Path(i))); if (Exists(p)) there.insert(Lower(p)); }
+    bool Fresh(IShellItem* b) { if (!there.count(Lower(Path(b)))) return true; log.replaced++; return false; }
+    static wstring Path(IShellItem* i) { LPWSTR s = nullptr; wstring r; if (i && SUCCEEDED(i->GetDisplayName(SIGDN_FILESYSPATH, &s))) r = s; CoTaskMemFree(s); return r; }
+    STDMETHODIMP QueryInterface(REFIID r, void** o) override { if (r == IID_IUnknown || r == IID_IFileOperationProgressSink) { *o = this; AddRef(); return S_OK; } *o = nullptr; return E_NOINTERFACE; }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&n); }
+    STDMETHODIMP_(ULONG) Release() override { return InterlockedDecrement(&n); }
+    STDMETHODIMP StartOperations() override { return S_OK; }
+    STDMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
+    STDMETHODIMP PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PreMoveItem(DWORD, IShellItem* a, IShellItem* d, LPCWSTR n) override { Before(a, d, n); return S_OK; }
+    STDMETHODIMP PostMoveItem(DWORD, IShellItem* a, IShellItem*, LPCWSTR, HRESULT hr, IShellItem* b) override { if (SUCCEEDED(hr) && b && Fresh(b)) log.moved.push_back({ Path(a), Path(b) }); return S_OK; }
+    STDMETHODIMP PreCopyItem(DWORD, IShellItem* a, IShellItem* d, LPCWSTR n) override { Before(a, d, n); return S_OK; }
+    STDMETHODIMP PostCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT hr, IShellItem* b) override { if (SUCCEEDED(hr) && b && Fresh(b)) log.made.push_back(Path(b)); return S_OK; }
+    STDMETHODIMP PreDeleteItem(DWORD, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PostDeleteItem(DWORD, IShellItem* a, HRESULT hr, IShellItem* b) override { if (SUCCEEDED(hr) && b) log.moved.push_back({ Path(a), Path(b) }); return S_OK; }
+    STDMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
+    STDMETHODIMP ResetTimer() override { return S_OK; }
+    STDMETHODIMP PauseTimer() override { return S_OK; }
+    STDMETHODIMP ResumeTimer() override { return S_OK; }
+};
 // Runs on its own thread with the standard Windows progress and conflict dialogs.
-inline void FileOp(HWND owner, Op op, vector<wstring> src, wstring dest, std::function<void(bool)> done) {
+// CopyAs and MoveAs take exact source and target paths, creating folders as needed.
+inline void FileOp(HWND owner, Op op, vector<wstring> src, wstring dest, std::function<void(bool, const OpLog&)> done, Pairs as = {}) {
     std::thread([=] {
         OleInitialize(nullptr);
         bool ok = false;
+        OpSink sink;
         {
             Com<IFileOperation> fo;
             Com<IShellItem> to;
-            auto arr = ItemArray(src);
             DWORD fl = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD;
             if (op == Op::Trash) fl = FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING;
             if (op == Op::Erase) fl = 0;
-            bool needDest = op == Op::Copy || op == Op::Move;
-            if (arr && SUCCEEDED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&fo))) &&
-                (!needDest || SUCCEEDED(SHCreateItemFromParsingName(dest.c_str(), nullptr, IID_PPV_ARGS(&to))))) {
-                fo->SetOwnerWindow(owner);
-                fo->SetOperationFlags(fl);
-                HRESULT hr = op == Op::Copy ? fo->CopyItems(arr.Get(), to.Get()) : op == Op::Move ? fo->MoveItems(arr.Get(), to.Get()) : fo->DeleteItems(arr.Get());
-                BOOL ab = FALSE;
-                ok = SUCCEEDED(hr) && SUCCEEDED(fo->PerformOperations()) && SUCCEEDED(fo->GetAnyOperationsAborted(&ab)) && !ab;
+            if (op == Op::Copy && !src.empty() && SameText(Parent(src[0]), dest)) fl |= FOF_RENAMEONCOLLISION;  // copying onto itself makes a second copy
+            bool pairs = op == Op::CopyAs || op == Op::MoveAs, needDest = op == Op::Copy || op == Op::Move;
+            HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&fo));
+            if (SUCCEEDED(hr)) { if (owner) fo->SetOwnerWindow(owner); fo->SetOperationFlags(fl); }
+            if (SUCCEEDED(hr) && pairs) {
+                for (auto& p : as) {
+                    Com<IShellItem> a, d;
+                    SHCreateDirectoryExW(nullptr, Parent(p.second).c_str(), nullptr);
+                    hr = SHCreateItemFromParsingName(p.first.c_str(), nullptr, IID_PPV_ARGS(&a));
+                    if (SUCCEEDED(hr)) hr = SHCreateItemFromParsingName(Parent(p.second).c_str(), nullptr, IID_PPV_ARGS(&d));
+                    if (SUCCEEDED(hr)) hr = op == Op::CopyAs ? fo->CopyItem(a.Get(), d.Get(), Leaf(p.second).c_str(), &sink) : fo->MoveItem(a.Get(), d.Get(), Leaf(p.second).c_str(), &sink);
+                    if (FAILED(hr)) break;
+                }
+            } else if (SUCCEEDED(hr)) {
+                auto arr = ItemArray(src);
+                if (needDest) hr = SHCreateItemFromParsingName(dest.c_str(), nullptr, IID_PPV_ARGS(&to));
+                DWORD ck = 0;
+                if (SUCCEEDED(hr)) hr = fo->Advise(&sink, &ck);
+                if (!arr) hr = E_FAIL;
+                if (SUCCEEDED(hr)) hr = op == Op::Copy ? fo->CopyItems(arr.Get(), to.Get()) : op == Op::Move ? fo->MoveItems(arr.Get(), to.Get()) : fo->DeleteItems(arr.Get());
             }
+            BOOL ab = FALSE;
+            ok = SUCCEEDED(hr) && SUCCEEDED(fo->PerformOperations()) && SUCCEEDED(fo->GetAnyOperationsAborted(&ab)) && !ab;
         }
         OleUninitialize();
-        PostUI([=] { done(ok); });
+        Outermost(sink.log);
+        PostUI([ok, log = sink.log, done] { done(ok, log); });
     }).detach();
 }
 // Returns "" on success, otherwise what went wrong.

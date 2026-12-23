@@ -1,24 +1,57 @@
-// Find and replace across the selected names. Wrap the search in /slashes/ to use a regular expression.
+// Renames many files at once, with a live preview. Leave a field empty to skip it.
+const pad = (n, w) => { let s = String(n); while (s.length < w) s = '0' + s; return s; };
+const CASES = {
+  'Keep': s => s, 'lower case': s => s.toLowerCase(), 'UPPER CASE': s => s.toUpperCase(),
+  'Title Case': s => s.toLowerCase().replace(/(^|[\s_\-(\[.])(\S)/g, (m, a, b) => a + b.toUpperCase()), 'Sentence case': s => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase()
+};
+let panel = null;
+function work(v) {
+  const items = app.pane.selected, from = v.start === null ? 1 : v.start;
+  let rx = null;
+  if (v.find) rx = new RegExp(v.regex ? v.find : v.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), v.matchCase ? 'g' : 'gi');
+  return items.map((it, i) => {
+    const d = new Date(it.modified), up = it.path.split('\\');
+    let s = it.ext ? it.name.slice(0, -it.ext.length) : it.name, x = it.name.slice(s.length);
+    if (rx) s = v.regex ? s.replace(rx, v.to) : s.replace(rx, () => v.to);
+    s = CASES[v.casing](s);
+    s = (v.name || '{name}').replace(/\{(name|n|n:\d|date|time|folder)\}/g, (m, k) =>
+      k === 'name' ? s : k === 'date' ? d.getFullYear() + '-' + pad(d.getMonth() + 1, 2) + '-' + pad(d.getDate(), 2) : k === 'time' ? pad(d.getHours(), 2) + '.' + pad(d.getMinutes(), 2) : k === 'folder' ? up[up.length - 2] : pad(from + i, k.length > 1 ? +k[2] : 1));
+    if (v.ext && !it.isDir) x = '.' + v.ext.replace(/^\./, '');
+    return { from: it.path, dir: up.slice(0, -1).join('\\'), old: it.name, name: (s + x).trim() };
+  });
+}
+function show(v, p) {
+  let jobs;
+  try { jobs = work(v); } catch (e) { p.preview(''); return p.status('That pattern isn\'t finished: ' + e.message); }
+  const n = jobs.filter(j => j.name !== j.old).length, wide = Math.min(48, jobs.reduce((m, j) => Math.max(m, j.old.length), 0));
+  p.preview(jobs.slice(0, 3000).map(j => { let a = j.old; while (a.length < wide) a += ' '; return a + (j.name === j.old ? '   (same)' : '   →   ' + j.name); }));
+  p.status(jobs.length ? n + ' of ' + jobs.length + ' will change' : 'Select the files to rename');
+}
 app.command({
-  title: 'Batch rename', key: 'Ctrl+R',
+  title: 'Batch rename', key: 'Ctrl+R', group: 'Rename',
   run: () => {
-    const items = app.pane.selected;
-    if (!items.length) return app.toast('Select some files first');
-    const find = app.ask('Find in ' + items.length + ' name(s)', '');
-    if (!find) return;
-    const to = app.ask('Replace "' + find + '" with', '');
-    if (to === null) return;
-    const rx = /^\/(.+)\/(i?)$/.exec(find);
-    const jobs = items.map(i => {
-      const stem = i.ext ? i.name.slice(0, -i.ext.length) : i.name;
-      const next = rx ? stem.replace(new RegExp(rx[1], 'g' + rx[2]), to) : stem.split(find).join(to);
-      return { from: i.path, old: i.name, name: next + i.name.slice(stem.length) };
-    }).filter(j => j.name !== j.old);
-    if (!jobs.length) return app.toast('No names would change');
-    const seen = jobs.slice(0, 12).map(j => j.old + '\n    -> ' + j.name).join('\n');
-    if (!app.confirm('Rename ' + jobs.length + ' item(s)?\n\n' + seen + (jobs.length > 12 ? '\n...' : ''))) return;
-    let done = 0;
-    for (const j of jobs) { try { app.rename(j.from, j.name); done++; } catch (e) { app.log(j.old + ': ' + e.message); } }
-    app.toast('Renamed ' + done + ' of ' + jobs.length + (done < jobs.length ? ' (see data/addon-log.txt)' : ''));
+    const v = app.store.get('last', {});
+    panel = app.panel({
+      title: 'Batch rename',
+      fields: [
+        { key: 'find', label: 'Find', value: v.find || '' },
+        { key: 'to', label: 'Replace with', value: v.to || '' },
+        { key: 'name', label: 'New name', value: v.name || '{name}', hint: '{name} {n:3} {date} {time} {folder}' },
+        { key: 'casing', label: 'Letters', type: 'choice', options: Object.keys(CASES), value: v.casing || 'Keep' },
+        { key: 'start', label: 'Number from', type: 'number', value: 1 },
+        { key: 'ext', label: 'New extension', value: '', hint: 'jpg' },
+        { key: 'regex', label: 'Find is a regular expression', type: 'check', value: !!v.regex },
+        { key: 'matchCase', label: 'Match case', type: 'check', value: !!v.matchCase }
+      ],
+      change: show, close: () => { panel = null; },
+      buttons: [{ label: 'Rename', run: (v, p) => {
+        const jobs = work(v).filter(j => j.name !== j.old);
+        if (!jobs.length) return p.status('No names would change');
+        app.store.set('last', v);
+        const r = app.renameAll(jobs.map(j => [j.from, j.dir + '\\' + j.name]));
+        p.status('Renamed ' + r.done + (r.done === 1 ? ' item' : ' items') + (r.problem ? '. ' + r.problem : '. Ctrl+Z undoes it.'));
+      } }]
+    });
   }
 });
+app.on('select', () => { if (panel) show(panel.values, panel); });

@@ -152,6 +152,7 @@ inline wstring FmtSize(uint64_t n) {
     StrFormatByteSizeW((LONGLONG)n, b, 64);
     return b;
 }
+inline bool g_friendlyDates = true;
 inline wstring FmtDate(const FILETIME& f) {
     if (!f.dwHighDateTime) return L"";
     SYSTEMTIME u, l;
@@ -160,6 +161,17 @@ inline wstring FmtDate(const FILETIME& f) {
     wchar_t d[64], t[64];
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &l, nullptr, d, 64, nullptr);
     GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &l, nullptr, t, 64);
+    if (g_friendlyDates) {
+        SYSTEMTIME n;
+        GetLocalTime(&n);
+        FILETIME a, b;
+        SYSTEMTIME x = l, y = n;
+        x.wHour = x.wMinute = x.wSecond = x.wMilliseconds = y.wHour = y.wMinute = y.wSecond = y.wMilliseconds = 0;
+        SystemTimeToFileTime(&x, &a);
+        SystemTimeToFileTime(&y, &b);
+        int64_t days = ((int64_t)((uint64_t)b.dwHighDateTime << 32 | b.dwLowDateTime) - (int64_t)((uint64_t)a.dwHighDateTime << 32 | a.dwLowDateTime)) / 864000000000ll;
+        if (days == 0 || days == 1) return wstring(days ? L"Yesterday" : L"Today") + L"  " + t;
+    }
     return wstring(d) + L"  " + t;
 }
 inline wstring WinError(DWORD e) {

@@ -1,4 +1,4 @@
-Tandem/Tandem.exe
+Tandem/Tandem*.exe
 Tandem/data/
 # Personal addons stay on this PC
 Tandem/addons/my-*.js
