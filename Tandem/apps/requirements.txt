@@ -1,0 +1,12 @@
+# What the apps in this folder need: pip install -r requirements.txt
+PySide6-Essentials>=6.7
+# ffmpeg and handbrake, to read LosslessCut projects
+json5>=0.9
+# organize, to compare text
+rapidfuzz>=3.0
+pykakasi>=2.0
+# translate
+requests
+# the downloaders
+yt-dlp
+gallery-dl

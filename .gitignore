@@ -1,4 +1,5 @@
 Tandem/Tandem*.exe
 Tandem/data/
+__pycache__/
 # Personal addons stay on this PC
 Tandem/addons/my-*.js

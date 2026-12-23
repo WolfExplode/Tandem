@@ -143,6 +143,8 @@ An item has `name`, `path`, `ext`, `isDir`, `size` and `modified` (milliseconds)
 - What a program starts shares its console too, unless it asks Windows for a new window (`start` in a batch file does) or keeps the output to itself
 - For very long selections pass `app.listFile(paths)`, a UTF-8 text file with one path per line
 
+For a tool that deserves a window of its own, see [apps/README.md](apps/README.md).
+
 ### Unseen, with exact output
 
 `await app.exec([program, ...args], {cwd, env, input, bytes, saveTo})` gives `{code, output, error, cut}`. It never appears in the console, and many can run at once.

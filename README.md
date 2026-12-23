@@ -25,6 +25,7 @@ Settings (Ctrl+,) also has **Start with Windows** and **Run as administrator**, 
 Ctrl+K finds any command, tab or folder by name.
 
 - `Tandem/addons/`: the addons, including find (by rules, also inside PDF and Office files), duplicates, synchronize, batch rename, picture conversion, archives (zip, 7z and more, with [7-Zip](https://www.7-zip.org/)), labels and Git. Files named `my-*.js` are ignored by git. See [ADDONS.md](Tandem/ADDONS.md).
+- `Tandem/apps/`: bigger tools with windows of their own, for FFmpeg, HandBrake, pictures, organizing and translating names, yt-dlp and Pinterest. They need Python. See [their README](Tandem/apps/README.md).
 - `Tandem/data/`: your settings, created on first run.
 - `src/`: the C++ source.
 - `tests/`: `run.ps1` runs the tests hidden, on throwaway files.
