@@ -96,8 +96,9 @@ vector<std::pair<wstring, wstring>> KnownPlaces() {  // name, path
 void PlacesMenu(Pane& p, POINT at) {
     HMENU m = CreatePopupMenu(), k = CreatePopupMenu(), d = CreatePopupMenu();
     vector<wstring> go;
+    std::map<UINT, wstring> places;
     wstring here = p.t().results.empty() ? p.t().path : L"?";
-    auto add = [&](HMENU to, const wstring& path, const wstring& text) { go.push_back(path); PlaceItem(to, 99 + (UINT)go.size(), path, text, SameText(path, here) ? MFS_DEFAULT | MFS_CHECKED : 0); };
+    auto add = [&](HMENU to, const wstring& path, const wstring& text) { go.push_back(path); places[99 + (UINT)go.size()] = path; PlaceItem(to, 99 + (UINT)go.size(), path, text, SameText(path, here) ? MFS_DEFAULT | MFS_CHECKED : 0); };
     for (size_t i = 0; i < visited.size() && i < 20; i++) add(m, visited[i].path, visited[i].path);
     if (!visited.empty()) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     for (auto& x : KnownPlaces()) add(k, x.second, x.first);
@@ -106,7 +107,7 @@ void PlacesMenu(Pane& p, POINT at) {
     PictureItem(m, 0, L"Folders", IconBitmap(PathIcon(go.size() > 20 ? KnownPlaces()[1].second : L"", true)), 0, k);
     PictureItem(m, 0, L"Drives", IconBitmap(PathIcon(L"")), 0, d);
     AppendMenuW(m, 0, 46, L"Show the whole history\tCtrl+Shift+H");
-    int c = ShowMenu(m, at);
+    int c = ShowMenu(m, at, false, &places);
     DestroyMenu(m);
     if (c == 46) ShowHistory(p);
     else if (c >= 100 && c - 100 < (int)go.size()) Go(p, go[c - 100]);

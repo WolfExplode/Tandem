@@ -21,7 +21,7 @@ app.button({
 | `app.button({label, icon, tip, run, ctrl})` | Toolbar button. `ctrl` runs on Ctrl+click. `icon` is an emoji or a Segoe MDL2 code |
 | `app.command({title, key, group, run})` | Entry in the Tools menu, with a shortcut such as `'Ctrl+Shift+K'`. `group` puts it in a submenu |
 | `app.menu({label, group, when(items), run(items)})` | Right-click entry |
-| `app.panel({title, fields, buttons, change})` | A form along the bottom of the window (see below) |
+| `app.panel({title, fields, buttons, change})` | A form in a tab of the bottom panel (see below) |
 | `app.mark(path, {color, icon})` | Colors a name or puts a mark beside it. `null` clears it. Set these again each time the addon loads |
 | `app.column({title, width, align, value(item)})` | Column. Return text, a number, or `{text, sort}`; promises work too |
 | `app.detail({label, value(item)})` | Line in the Details pane |
@@ -48,6 +48,9 @@ app.panel({
 ```
 
 - Field `type`: `'text'` (the default), `'number'` (`null` when empty), `'check'`, `'choice'` (with `options`), `'folder'`, `'area'` or `'button'` (a quiet one that calls `cell` with its `key`; `set` gives it its text)
+- Each panel is a tab in the bottom panel, beside the other tools and the console, and several can be open at once. Opening one with the same title again starts it afresh in the same tab. A panel out of view keeps working: its methods still apply
+- `height` asks for more room than usual, in pixels. The user can drag it smaller
+- Closing a panel stops the searches, conversions and other long tasks its addon started, as `app.stop()` does. `close: () => …` runs when it is closed
 - `change` runs when the panel opens and shortly after each edit. Enter presses the first button and Esc closes the panel
 - The panel has `.values`, `.set(key, value)`, `.preview(text or lines)`, `.status(text)`, `.button(position, {label, hidden})`, `.show(keys, on)` (fields start out of sight with `hidden: true`) and `.close()`
 
@@ -96,6 +99,7 @@ app.section({
 - `.go(path, {newTab: true})`, `.select(names)`, `.refresh()`, `.show(title, paths, groups)` (`groups` is optional: one heading per path)
 - `.tabs`: read or replace the tabs. Each has `path`, `name`, `color`, `lock`, `current` and, for a tab in a group, `group` with its `name`, `color` and `shut`
 - `.filter = 'text'`
+- `.shown` is false for the other pane while only one is on screen. It keeps its folder and selection, so check this before using them
 - `.view = 'details'`, `'thumbs'`, `'list'`, `'pictures'`, `'flat'`, `'flat-grouped'`, `'flat-files'`, `'flat-off'`, `'sort:-Size'`, `'group:Type'`, `'group:none'`, `'column:Length'`
 
 An item has `name`, `path`, `ext`, `isDir`, `size` and `modified` (milliseconds).
@@ -119,14 +123,15 @@ An item has `name`, `path`, `ext`, `isDir`, `size` and `modified` (milliseconds)
 - Files: `readText`, `writeText`, `exists`, `list`, `rename`, `mkdir` (one path or a list), and `copy`, `move`, `trash` (these three return promises)
 - More files: `copyAs(pairs)` and `moveAs(pairs)` take `[[from, to], ...]` with full paths. `renameAll(pairs)` returns `{done, problem}` and handles swapped names
 - `find({dirs, names, skip, contains, kind, deep, hidden, minSize, maxSize, after, before, tags, stars})` returns a promise of items with `rel`, the path inside the folder. For more, give it rules (see below)
-- `hash(path, 'sha256' or 'md5')`, `convertImage(from, to, {width, height, rotate, quality})`, `splitFile(path, size, folder)`, `joinFiles(parts, to)`: promises. `stop()` ends any that are running, and `find`
+- `hash(path, 'sha256' or 'md5')`, `convertImage(from, to, {width, height, rotate, quality})`, `splitFile(path, size, folder)`, `joinFiles(parts, to)`: promises. `stop()` ends any that this addon is running, and `find`
 - `await meta(path)` gives a file's details: `title`, `artist`, `album`, `year`, `comment`, `tags` (a list), `rating` (0 to 5), `cover` (true or false) and more, with `editable` listing what can be changed. `await setMeta([{path, title, tags, rating, cover}], 'Undo label')` changes them in one step that can be undone, and gives a list of problems. `cover` takes a picture file, and `''` clears a field
 - `attributes(path, {readonly, hidden, system, archive, modified, created})`, `property(path, 'System.Title')` (a promise), `setProperty(path, name, value)`, `link(target, at, 'shortcut' / 'symbolic' / 'hard')`, `wallpaper(path)`
 - Undo covers renames, copies, moves, deletes, links and new folders. For files made by `convertImage`, `splitFile`, `joinFiles` or a program, call `made('Convert 3 files', paths)`
 - Asking: `ask(title, default)`, `confirm(text)`, `toast(text)`, `choose(['One', 'Two'])` (a menu; gives the position, or -1). An entry can be `{label, on, dot, off}` for a tick, a dot or grayed out, `''` is a line, and `{at: 'search'}` as the second argument opens it under the search box
-- Look: `settings.get(name, default)`, `settings.set(name, value)` for `theme`, `accent`, `checkboxes`, `gridLines`, `friendlyDates`, `autoThumbs`, `editsChangeDate`, `blankUp`, `console` (double-clicked and toolbar programs run in the console), `shell` (what New shell starts, `'powershell.exe -NoLogo'`), `history`, `lockBars`, `typing` (`'filter'` or `'find'`), `aliases` (short folder names) and `bars` (see below)
+- Look: `settings.get(name, default)`, `settings.set(name, value)` for `theme`, `accent`, `checkboxes`, `gridLines`, `friendlyDates`, `autoThumbs`, `editsChangeDate`, `blankUp`, `console` (double-clicked and toolbar programs run in the console), `shell` (what New shell starts, `'powershell.exe -NoLogo'`), `history`, `closeToTray`, `lockBars`, `typing` (`'filter'` or `'find'`), `aliases` (short folder names) and `bars` (see below)
+- `startup()` and `admin()` tell whether Tandem starts with Windows and runs as administrator. `startup(true)` and `admin(true)` change it and return how it is now. Turning administrator on makes Windows ask, then restarts Tandem
 - `act(name)` runs one of Tandem's own commands, such as `act('dual')`. Their names are in `src/acts.h`
-- `clipboard`, `env(name)`, `open(path, {args, verb, cwd})`, `log(...)`, `sleep(ms)`, `formatSize(n)`, `folderSize(path)`, `disk(path)`, `everything(query, {max, matchCase, wholeWords, matchPath, matchAccents})`
+- `clipboard`, `env(name)`, `open(path, {args, verb, cwd})` (a folder opens in a new tab), `log(...)`, `sleep(ms)`, `formatSize(n)`, `folderSize(path)`, `disk(path)`, `everything(query, {max, matchCase, wholeWords, matchPath, matchAccents})`
 - Remembering: `app.store.get(key, default)`, `app.store.set(key, value)`
 
 ## Search rules

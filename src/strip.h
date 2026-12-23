@@ -283,6 +283,38 @@ void GroupLabelMenu(int pi, int id, POINT q) {
     Redraw();
     SaveSoon();
 }
+// Moves tabs to a Tandem window of their own.
+void TabsToWindow(int pi, const vector<int>& on) {
+    Pane& p = P[pi];
+    if (p.tabs.size() <= on.size()) return;
+    J ts = J::Array();
+    for (int i : on) { J x = TabJ(*p.tabs[i]); std::erase_if(x.o, [](auto& k) { return k.first == L"group"; }); ts.push(x); }
+    if (!OpenWindow(ts)) { Toast(L"Couldn't open another window"); return; }
+    size_t kept = p.closedTabs.size();
+    for (int i : on) p.tabs[i]->lock = false;
+    CloseTabs(p, [&](int j) { return std::find(on.begin(), on.end(), j) != on.end(); });
+    p.closedTabs.resize(kept);  // they moved, so there is nothing to reopen
+}
+// Moves tabs to the other pane, opening it first if there is only one. The last tab stays, so a copy goes.
+void TabsAcross(int pi, const vector<int>& on) {
+    Pane &p = P[pi], &o = P[1 - pi];
+    if (!dual) Do(L"dual");
+    if (p.tabs.size() <= on.size()) {
+        for (int i : on) { auto c = TabFrom(TabJ(*p.tabs[i])); c->group = 0; o.tabs.push_back(std::move(c)); }
+        act = 1 - pi;
+        SetTab(o, (int)o.tabs.size() - 1);
+    } else for (int i = (int)on.size() - 1; i >= 0; i--) { p.tabs[on[i]]->group = 0; MoveTab(pi, on[i], 1 - pi, (int)o.tabs.size() - ((int)on.size() - 1 - i)); }
+    Unpick();
+    TidyGroups();
+}
+// "Name", or what is in a group without one.
+wstring GroupLabel(const Pane& p, const TabGroup& g) {
+    if (!g.name.empty()) return g.name;
+    wstring s = Title(*p.tabs[GroupStart(p, g.id)]);
+    if (s.size() > 30) s = s.substr(0, 14) + L"\u2026" + s.substr(s.size() - 14);
+    int more = GroupSize(p, g.id) - 1;
+    return L"\"" + s + L"\"" + (more ? L" and " + std::to_wstring(more) + (more == 1 ? L" other tab" : L" other tabs") : L"");
+}
 void TabMenu(int pi, int k, POINT q) {
     Pane& p = P[pi];
     if (!p.tabs[k]->picked) Unpick();
@@ -293,41 +325,41 @@ void TabMenu(int pi, int k, POINT q) {
     HMENU m = CreatePopupMenu(), c = CreatePopupMenu(), g = CreatePopupMenu();
     auto add = [&](int id, const wstring& s, UINT fl = 0) { AppendMenuW(m, fl, id, s.c_str()); };
     auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
-    add(1, L"New tab to the right"); add(5, L"Duplicate"); add(8, L"Open the folder above in a new tab", t.path.empty() ? MF_GRAYED : 0);
+    add(1, L"New tab to the right"); add(8, L"Open the folder above in a new tab", t.path.empty() ? MF_GRAYED : 0);
     sep();
     vector<int> ids;
     for (auto& x : p.tabs) if (x->group && x->group != t.group && std::find(ids.begin(), ids.end(), x->group) == ids.end()) ids.push_back(x->group);
-    if (ids.empty()) add(13, L"Add " + those + L" to a new group\u2026");
-    else {
-        AppendMenuW(g, 0, 13, L"New group\u2026");
-        AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-        for (size_t i = 0; i < ids.size(); i++) { auto x = GroupBy(ids[i]); PictureItem(g, 100 + (int)i, x->name.empty() ? Title(*p.tabs[GroupStart(p, x->id)]) + L" and others" : x->name, GlyphBitmap(0xEA3B, fGlyph, S(18), x->color)); }
-        AppendMenuW(m, MF_POPUP, (UINT_PTR)g, (L"Add " + those + L" to group").c_str());
-    }
+    AppendMenuW(g, 0, 13, L"New group");
+    if (!ids.empty()) AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
+    for (size_t i = 0; i < ids.size(); i++) { auto x = GroupBy(ids[i]); PictureItem(g, 100 + (int)i, GroupLabel(p, *x), GlyphBitmap(0xEA3B, fGlyph, S(18), x->color)); }
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)g, (L"Add " + those + L" to group").c_str());
+    add(7, L"Move " + those + L" to new window", p.tabs.size() <= on.size() ? MF_GRAYED : 0);
+    if (dual) add(6, L"Move " + those + L" to the other pane", p.tabs.size() <= on.size() ? MF_GRAYED : 0); else add(6, L"Add " + those + L" to new split view");
     if (grouped) add(14, L"Remove from group");
-    add(7, L"Move " + those + L" to the other pane", p.tabs.size() <= on.size() ? MF_GRAYED : 0); add(6, L"Open in the other pane as well"); add(15, L"Bookmark this folder");
+    add(15, L"Bookmark this folder");
     sep();
     add(9, L"Lock", t.lock ? MF_CHECKED : 0); add(10, L"Name this tab\u2026");
     AppendMenuW(c, t.color == CLR_INVALID ? MF_CHECKED : 0, 20, L"None");
     ColorItems(c, 21, t.color);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)c, L"Color");
     sep();
-    add(2, many ? L"Close " + those : L"Close tab\tCtrl+W", p.tabs.size() < 2 ? MF_GRAYED : 0); add(3, L"Close other tabs"); add(11, L"Close tabs to the left"); add(12, L"Close tabs to the right"); add(4, L"Reopen closed tab\tCtrl+Shift+T", p.closedTabs.empty() ? MF_GRAYED : 0);
+    if (!many) add(2, L"Close tab\tCtrl+W", p.tabs.size() < 2 ? MF_GRAYED : 0);
+    add(3, L"Close other tabs"); add(11, L"Close tabs to the left"); add(12, L"Close tabs to the right"); add(4, L"Reopen closed tab\tCtrl+Shift+T", p.closedTabs.empty() ? MF_GRAYED : 0);
     int r = ShowMenu(m, q, true);
     DestroyMenu(m);
     wstring path = t.path;
-    if (r == 1 || r == 5) { act = pi; p.cur = k; NewTab(p, path); if (r == 5 && t.flat != Flat::Off) SetFlat(p, t.flat); }
-    else if (r == 6) { if (!dual) Do(L"dual"); NewTab(P[1 - pi], path); }
-    else if (r == 7) { if (!dual) Do(L"dual"); for (int i = (int)on.size() - 1; i >= 0; i--) { p.tabs[on[i]]->group = 0; MoveTab(pi, on[i], 1 - pi, (int)P[1 - pi].tabs.size() - ((int)on.size() - 1 - i)); } Unpick(); TidyGroups(); }
+    if (r == 1) { act = pi; p.cur = k; NewTab(p, path); }
+    else if (r == 6) TabsAcross(pi, on);
+    else if (r == 7) TabsToWindow(pi, on);
     else if (r == 8) { act = pi; p.cur = k; NewTab(p, Parent(path)); }
     else if (r == 9) t.lock = !t.lock;
     else if (r == 10) { wstring n = t.name.empty() ? Title(t) : t.name; if (Ask(L"Tab name (empty for the folder's name)", n)) t.name = Trim(n); }
     else if (r == 13) { wstring n; if (Ask(L"Name for the new group (may stay empty)", n)) NewGroup(p, on, Trim(n)); }
     else if (r == 14) LeaveGroup(p, on);
-    else if (r == 15) AddMark(path);
+    else if (r == 15) AddMark(PlaceOf(t));
     else if (r >= 100 && r - 100 < (int)ids.size()) AddToGroup(p, on, ids[r - 100]);
     else if (r >= 20 && r < 100) { for (int i : on) p.tabs[i]->color = r == 20 ? CLR_INVALID : kColors[r - 21].second; }
-    else if (r == 2) { if (many) CloseTabs(p, [&](int j) { return std::find(on.begin(), on.end(), j) != on.end(); }); else CloseTab(p, k); }
+    else if (r == 2) CloseTab(p, k);
     else if (r == 3) { p.cur = k; CloseTabs(p, [&](int j) { return std::find(on.begin(), on.end(), j) == on.end(); }); }
     else if (r == 11 || r == 12) { p.cur = k; CloseTabs(p, [&](int j) { return r == 11 ? j < k : j > k; }); }
     else if (r == 4) { act = pi; Do(L"reopen"); }
@@ -349,6 +381,8 @@ void TabListMenu(int pi, POINT q) {
     DestroyMenu(m);
     if (r > 0) { act = pi; SetTab(p, r - 1); SetFocus(p.list); }
 }
+
+void StripMenu(int pi, POINT q);
 
 // ---------- drawing ----------
 void PaintStrip(HDC dc, int pi) {
@@ -391,7 +425,7 @@ void PaintStrip(HDC dc, int pi) {
         if (cur || tb.color != CLR_INVALID) Round(dc, { r.left + S(8), r.top, r.right - S(8), r.top + S(2) }, S(1), line);
         int l = r.left + (Width(r) < S(40) ? (Width(r) - S(16)) / 2 : S(7));
         if (tb.lock) Text(dc, L"\uE72E", { l + S(1), r.top, l + S(19), r.bottom }, fGlyph, C::accent);
-        else if (!tb.results.empty()) Text(dc, tb.visits ? L"\uE81C" : L"\uE721", { l + S(1), r.top, l + S(19), r.bottom }, fGlyph, C::accent);
+        else if (!tb.results.empty()) Text(dc, tb.visits ? L"\uE81C" : tb.bin ? L"\uE74D" : L"\uE721", { l + S(1), r.top, l + S(19), r.bottom }, fGlyph, C::accent);
         else ImageList_Draw(SmallIcons(), PathIcon(tb.path), dc, l, r.top + (Height(r) - S(16)) / 2, ILD_TRANSPARENT);
         bool shut = n > 1 && !tb.lock && (cur || (th && wide)) && Width(r) > S(44);
         Text(dc, Title(tb), { l + S(21), r.top, r.right - (shut ? S(24) : S(4)), r.bottom }, fUi, cur ? C::text : C::dim);
@@ -408,7 +442,7 @@ void PaintStrip(HDC dc, int pi) {
             RECT xr{ r.right - S(23), r.top + S(6), r.right - S(5), r.top + S(24) };
             if (Hot(xr)) Round(dc, xr, S(4), C::line);
             Text(dc, L"\uE8BB", xr, fTiny, Hot(xr) ? C::text : C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            AddZone(xr, L"Close tab (Ctrl+W)", [pi, k](bool) { CloseTab(P[pi], k); }, nullptr, [pi, k] { CloseTab(P[pi], k); });
+            AddZone(xr, L"Close tab (Ctrl+W)", [pi, k](bool) { CloseTab(P[pi], k); }, [pi, k](POINT q) { TabMenu(pi, k, q); }, [pi, k] { CloseTab(P[pi], k); });
         }
     }
     if (TD.on && TD.away && TD.over == pi) {
@@ -417,6 +451,6 @@ void PaintStrip(HDC dc, int pi) {
         Fill(dc, { at - S(1), p.tabsR.top + S(3), at + S(1), p.tabsR.bottom }, C::accent);
     }
     auto button = [&](int x, const wchar_t* glyph, HFONT f) { RECT b{ x, p.tabsR.top + S(4), x + S(24), p.tabsR.bottom - S(2) }; if (Hot(b)) Round(dc, b, S(4), C::hot); Text(dc, glyph, b, f, C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE); return b; };
-    AddZone(button(std::min<int>(end + S(3), p.tabsR.right - S(52)), L"\uE710", fGlyph), L"New tab (Ctrl+T)", [pi](bool) { act = pi; Do(L"newtab"); });
-    if (tight || p.tabs.size() > 5) { RECT b = button(p.tabsR.right - S(27), L"\uE70D", fTiny); AddZone(b, L"All tabs", [pi, b](bool) { POINT q{ b.left, b.bottom }; ClientToScreen(wnd, &q); TabListMenu(pi, q); }); }
+    AddZone(button(std::min<int>(end + S(3), p.tabsR.right - S(52)), L"\uE710", fGlyph), L"New tab (Ctrl+T)", [pi](bool) { act = pi; Do(L"newtab"); }, [pi](POINT q) { StripMenu(pi, q); });
+    if (tight || p.tabs.size() > 5) { RECT b = button(p.tabsR.right - S(27), L"\uE70D", fTiny); AddZone(b, L"All tabs", [pi, b](bool) { POINT q{ b.left, b.bottom }; ClientToScreen(wnd, &q); TabListMenu(pi, q); }, [pi](POINT q) { StripMenu(pi, q); }); }
 }

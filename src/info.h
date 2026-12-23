@@ -259,9 +259,9 @@ void FieldMenu(const wstring& key, POINT q) {
     size_t u = s.text.find(L"http");
     wstring link = u == wstring::npos ? L"" : s.text.substr(u, s.text.find_first_of(L" ;\"<>", u) - u);
     if (link.rfind(L"http://", 0) == 0 || link.rfind(L"https://", 0) == 0) AppendMenuW(m, 0, 3, L"Open the link"); else link.clear();
-    int c = TrackPopupMenu(m, TPM_RETURNCMD, q.x, q.y, 0, wnd, nullptr);
+    int c = ShowMenu(m, q, true);
     DestroyMenu(m);
-    if (c == 3) ShellExecuteW(wnd, nullptr, link.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (c == 3) OpenOutside(nullptr, link);
     if (c == 1) Host(L"clip.set", J::Array().push(s.text));
     if (c == 2) { wstring e = SetField(key, L""); if (!e.empty()) Toast(e); }
 }
@@ -307,6 +307,14 @@ void ToggleSection(int i) {
     if (open) AskSection(i); else sections[i].token = 0;
     InfoRedraw();
 }
+
+void RowMenu(const wstring& name, const wstring& value, POINT q);
+void CoverMenu(POINT q);
+void NameMenu(const wstring& full, POINT q);
+void StarMenu(int now, POINT q);
+void TagMenu(const wstring& tag, bool can, bool all, POINT q);
+void SectionMenu(int i, POINT q);
+void InfoMenu(POINT q);
 
 // ---------- drawing ----------
 int InfoText(HDC dc, const wstring& s, RECT r, HFONT f, COLORREF c, int lines) {  // wraps, and returns the height used
@@ -364,12 +372,12 @@ void PaintInfo(HDC dc, RECT rc) {
             Thumb* th = px >= 32 ? GetThumb(full, e, px) : nullptr;
             int h = th ? th->h : IsPicture(Ext(e.name)) || canCover ? px * 2 / 3 : 0;  // hold the space so nothing jumps
             if (th) DrawBmp(dc, *th, l + (r - l - th->w) / 2, y);
-            if (h && canCover) { RECT q{ l, y, r, y + h }; zone(q, L"Click to change the cover, or drop a picture here", [] { PickCover(); }); if (I.dropOn) Round(dc, q, S(5), CLR_INVALID, C::accent); }
+            if (h && canCover) { RECT q{ l, y, r, y + h }; zone(q, L"Click to change the cover, or drop a picture here", [] { PickCover(); }, CoverMenu); if (I.dropOn) Round(dc, q, S(5), CLR_INVALID, C::accent); }
             y += h + (h ? S(10) : 0);
         }
         int top = y;
         y += InfoText(dc, e.shown(), { l, y, r, 0 }, fBold, C::text, 3) + S(3);
-        zone({ l, top, r, y }, L"Click to rename", [] { SetFocus(A().list); BeginRename(A()); });
+        zone({ l, top, r, y }, L"Click to rename", [] { SetFocus(A().list); BeginRename(A()); }, [full](POINT q) { NameMenu(full, q); });
         wstring a = TypeName(e), b;
         if (!e.isDir()) a += L"  \u00B7  " + FmtSize(e.size);
         if (p.facts.path == full) for (auto& x : p.facts.lines) if (x.first == L"Dimensions" || x.first == L"Length" || x.first == L"Frame rate" || x.first == L"Bitrate" || x.first == L"Audio" || x.first == L"Pages" || x.first == L"Contains" || (e.isDir() && x.first == L"Size")) b += (b.empty() ? L"" : L"  \u00B7  ") + (x.first == L"Length" && x.second.rfind(L"00:", 0) == 0 ? x.second.substr(3) : x.second);
@@ -424,7 +432,7 @@ void PaintInfo(HDC dc, RECT rc) {
             for (int i = 1; i <= 5; i++) {
                 RECT q{ l + (i - 1) * S(24) - S(2), y, l + i * S(24) - S(2), y + S(24) };
                 Text(dc, i <= lit ? L"\uE735" : L"\uE734", q, fTool, i <= lit ? C::accent : C::thumb, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                zone(q, i == now ? L"Click again to clear" : std::to_wstring(i) + (i == 1 ? L" star" : L" stars") + L" (Alt+" + std::to_wstring(i) + L")", [i, now] { RateSelection(i == now ? 0 : i); }, nullptr, i);
+                zone(q, i == now ? L"Click again to clear" : std::to_wstring(i) + (i == 1 ? L" star" : L" stars") + L" (Alt+" + std::to_wstring(i) + L")", [i, now] { RateSelection(i == now ? 0 : i); }, [now](POINT q) { StarMenu(now, q); }, i);
             }
             if (!rate.same) Text(dc, L"Multiple values", { l + S(128), y, r, y + S(24) }, fSmall, C::dim);
             y += S(30);
@@ -443,9 +451,10 @@ void PaintInfo(HDC dc, RECT rc) {
                 RECT q{ x, y, x + w, y + S(22) }, c{ q.right - S(20), q.top, q.right - S(2), q.bottom };
                 Round(dc, q, S(11), all ? C::sel : C::bar, all ? CLR_INVALID : C::line);
                 Text(dc, g, { q.left + S(9), q.top, holders ? c.left : q.right, q.bottom }, fSmall, all ? C::text : C::dim);
-                if (!all && holders) zone(q, L"On " + std::to_wstring(count[Lower(g)]) + L" of " + std::to_wstring(I.files.size()) + L". Click to add it to all.", [g] { SetTag(g, true); });
-                else zone(q, g, nullptr);
-                if (holders) { Text(dc, L"\uE8BB", c, fTiny, hot(c) ? C::warn : C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE); zone(c, L"Remove this tag", [g] { SetTag(g, false); }); }
+                auto tagMenu = [g, all, can = holders > 0](POINT q) { TagMenu(g, can, all, q); };
+                if (!all && holders) zone(q, L"On " + std::to_wstring(count[Lower(g)]) + L" of " + std::to_wstring(I.files.size()) + L". Click to add it to all.", [g] { SetTag(g, true); }, tagMenu);
+                else zone(q, g, nullptr, tagMenu);
+                if (holders) { Text(dc, L"\uE8BB", c, fTiny, hot(c) ? C::warn : C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE); zone(c, L"Remove this tag", [g] { SetTag(g, false); }, tagMenu); }
                 x += w + S(5);
             }
             if (holders) {
@@ -536,7 +545,7 @@ void PaintInfo(HDC dc, RECT rc) {
             swprintf_s(b, L"%.5f, %.5f", m->lat, m->lon);
             fact(L"Location", place == 1 ? b : std::to_wstring(place) + L" pictures say where they were taken");
             x = l + lw;
-            if (place == 1) link(x, L"Map", L"Opens the place on openstreetmap.org", [lat = m->lat, lon = m->lon] { wchar_t u[200]; swprintf_s(u, L"https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=15/%.6f/%.6f", lat, lon, lat, lon); ShellExecuteW(wnd, nullptr, u, nullptr, nullptr, SW_SHOWNORMAL); });
+            if (place == 1) link(x, L"Map", L"Opens the place on openstreetmap.org", [lat = m->lat, lon = m->lon] { wchar_t u[200]; swprintf_s(u, L"https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=15/%.6f/%.6f", lat, lon, lat, lon); OpenOutside(nullptr, u); });
             link(x, L"Remove location", L"Before sharing, for example", [] { RemovePlace(); });
             y += S(28);
         }
@@ -563,7 +572,7 @@ void PaintInfo(HDC dc, RECT rc) {
         if (hot(q)) Round(dc, q, S(4), C::hot);
         Text(dc, open ? L"\uE70D" : L"\uE76C", { l, q.top, l + S(16), q.bottom }, fTiny, C::accent);
         Text(dc, x.title, { l + S(18), q.top, r, q.bottom }, fUi, C::text);
-        zone(q, open ? L"Click to close" : L"Click to open", [k] { ToggleSection((int)k); });
+        zone(q, open ? L"Click to close" : L"Click to open", [k] { ToggleSection((int)k); }, [k](POINT q) { SectionMenu((int)k, q); });
         y = q.bottom + S(4);
         if (!open) continue;
         if (x.loading || !x.error.empty() || x.have.empty()) { y += InfoText(dc, x.loading ? L"Reading\u2026" : !x.error.empty() ? x.error : L"Nothing to show", { l, y, r, 0 }, fSmall, x.error.empty() ? C::dim : C::warn, 4) + S(6); continue; }
@@ -586,7 +595,7 @@ void PaintInfo(HDC dc, RECT rc) {
             int top = y;
             Text(dc, row[0], { l, y, l + S(112), y + S(20) }, fSmall, C::dim);
             y += std::max(S(18), InfoText(dc, row[1], { l + S(118), y + S(3), r, 0 }, fSmall, C::text, 4) + S(5));
-            zone({ l, top, r, y }, row[0] + L": " + row[1].substr(0, 600), nullptr, [v = row[1]](POINT at) { HMENU m = CreatePopupMenu(); AppendMenuW(m, 0, 1, L"Copy"); int c = TrackPopupMenu(m, TPM_RETURNCMD, at.x, at.y, 0, wnd, nullptr); DestroyMenu(m); if (c) Host(L"clip.set", J::Array().push(v)); });
+            zone({ l, top, r, y }, row[0] + L": " + row[1].substr(0, 600), nullptr, [n = row[0], v = row[1]](POINT at) { RowMenu(n, v, at); });
         }
         if (!seen) { Text(dc, L"Nothing matches", { l, y, r, y + S(20) }, fSmall, C::dim); y += S(22); }
     }
@@ -771,7 +780,7 @@ LRESULT CALLBACK InfoProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    case WM_RBUTTONUP: { int z = at(q); if (z >= 0 && I.z[z].menu) { auto f = I.z[z].menu; ClientToScreen(h, &q); f(q); } return 0; }
+    case WM_RBUTTONUP: { int z = at(q); ClientToScreen(h, &q); if (z >= 0 && I.z[z].menu) { auto f = I.z[z].menu; f(q); } else InfoMenu(q); return 0; }
     case WM_MOUSELEAVE: I.hot = -1; I.stars = 0; InfoRedraw(); return 0;
     case WM_SETCURSOR: { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = at(p); if ((HWND)w == h && z >= 0 && I.z[z].click) { SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE; } break; }
     }

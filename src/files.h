@@ -280,12 +280,40 @@ struct RunOpts {
     How how = How::Terminal;
     int cols = 120, rows = 30;
 };
-inline wstring FindProgram(const wstring& name) {
+// pyenv puts batch files on the PATH that start the chosen version of a program. This finds the program itself, since a batch file can't be given every file name
+// and asks questions when it is stopped. The version comes from PYENV_VERSION, a .python-version in the folder or above it, or the one set for everything.
+inline wstring BehindShim(const wstring& shim, const wstring& cwd) {
+    wstring dir = Parent(shim), root = Parent(dir), name = Leaf(shim);
+    if (Lower(Leaf(dir)) != L"shims" || !Exists(Join(root, L"versions"))) return shim;
+    name = name.substr(0, name.rfind(L'.')) + L".exe";
+    string text;
+    wchar_t v[256];
+    if (DWORD n = GetEnvironmentVariableW(L"PYENV_VERSION", v, 256); n && n < 256) text = U8(v);
+    for (wstring d = cwd; text.empty() && !d.empty();) { ReadAll(Join(d, L".python-version"), text); wstring up = Parent(d); if (up.size() >= d.size()) break; d = up; }
+    if (text.empty()) ReadAll(Join(root, L"version"), text);
+    std::wstringstream words(W(text));
+    for (wstring w; words >> w;)
+        for (auto& at : { Join(Join(root, L"versions"), w), Join(Join(Join(root, L"versions"), w), L"Scripts") })
+            if (wstring exe = Join(at, name); Exists(exe)) return exe;
+    return shim;
+}
+// Goes through the PATH a folder at a time, as Windows does, so that a batch file in an early folder comes before a program in a later one.
+inline wstring FindProgram(const wstring& name, const wstring& cwd) {
     if (name.find(L'\\') != wstring::npos) return name;
     wchar_t b[4096];
-    for (auto e : { L".exe", L".cmd", L".bat" })
-        if (SearchPathW(nullptr, name.c_str(), e, 4096, b, nullptr) && !StrStrIW(b, L"\\WindowsApps\\python")) return b;
-    return name;
+    auto look = [&](const wchar_t* dir) {
+        for (auto e : { L".exe", L".cmd", L".bat" })
+            if (SearchPathW(dir, name.c_str(), e, 4096, b, nullptr) && !StrStrIW(b, L"\\WindowsApps\\python")) return true;
+        return false;
+    };
+    wstring path(GetEnvironmentVariableW(L"PATH", nullptr, 0), 0);
+    if (!path.empty()) path.resize(GetEnvironmentVariableW(L"PATH", path.data(), (DWORD)path.size()));
+    std::wstringstream dirs(path);
+    for (wstring d; std::getline(dirs, d, L';');) {
+        d.erase(std::remove(d.begin(), d.end(), L'"'), d.end());
+        if (!d.empty() && look(d.c_str())) return BehindShim(b, cwd);
+    }
+    return look(nullptr) ? b : name;
 }
 // 3 for a program that runs in a console, 2 for one with windows of its own, 0 when it can't be told.
 inline int Subsystem(const wstring& exe) {
@@ -334,7 +362,7 @@ inline bool OpenPrintFile(SECURITY_ATTRIBUTES& sa, HANDLE& rd, HANDLE& wr) {
 inline bool StillGoing(HANDLE job) { JOBOBJECT_BASIC_ACCOUNTING_INFORMATION j{}; return QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &j, sizeof j, nullptr) && j.ActiveProcesses > 0; }
 inline std::shared_ptr<Run> StartProgram(const RunOpts& o, wstring& err, std::function<void(std::shared_ptr<Run>)> onText, std::function<void(std::shared_ptr<Run>)> onDone, DWORD* code = nullptr) {
     if (o.args.empty() || o.args[0].empty()) { err = L"No program given"; return nullptr; }
-    wstring exe = FindProgram(Expand(o.args[0])), x = Ext(exe);
+    wstring exe = FindProgram(Expand(o.args[0]), o.cwd), x = Ext(exe);
     How how = o.how;
     bool capture = how != How::Window && how != How::Detached;
     if (capture) exe = TalkingTwin(exe);

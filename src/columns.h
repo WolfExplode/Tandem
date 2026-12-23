@@ -134,7 +134,7 @@ inline Cell ValueFor(const Entry& e, const wstring& full, int col, const std::at
     Cell c;
     auto date = [&](const FILETIME& f) { c.num = (double)((uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime); c.has = true; };
     switch (col) {
-    case C_NAME: c.text = e.name; return c;
+    case C_NAME: c.text = e.shown(); return c;
     case C_DATE: date(e.mt); return c;
     case C_CREATED: date(e.ct); return c;
     case C_TYPE: c.text = TypeName(e); return c;
@@ -152,7 +152,7 @@ inline Cell ValueFor(const Entry& e, const wstring& full, int col, const std::at
 }
 inline std::pair<int, wstring> GroupFor(const Entry& e, const Cell& c, int col, const FILETIME& now) {
     if (col == C_DATE || col == C_CREATED) { int g = DateGroup(col == C_DATE ? e.mt : e.ct, now); return { g, kGroups[g] }; }
-    if (col == C_NAME) { wchar_t x = e.name.empty() ? L'#' : (wchar_t)(UINT_PTR)CharUpperW((LPWSTR)(UINT_PTR)e.name[0]); return IsCharAlphaW(x) ? std::pair<int, wstring>{ 1, wstring(1, x) } : x >= L'0' && x <= L'9' ? std::pair<int, wstring>{ 0, L"0 - 9" } : std::pair<int, wstring>{ 2, L"Other" }; }
+    if (col == C_NAME) { wchar_t x = e.shown().empty() ? L'#' : (wchar_t)(UINT_PTR)CharUpperW((LPWSTR)(UINT_PTR)e.shown()[0]); return IsCharAlphaW(x) ? std::pair<int, wstring>{ 1, wstring(1, x) } : x >= L'0' && x <= L'9' ? std::pair<int, wstring>{ 0, L"0 - 9" } : std::pair<int, wstring>{ 2, L"Other" }; }
     if (col == C_SIZE) {
         if (!c.has) return { 0, L"Folders" };
         static const std::pair<double, const wchar_t*> b[] = { { 1, L"Empty" }, { 102400, L"Tiny (under 100 KB)" }, { 1048576, L"Small (under 1 MB)" }, { 104857600, L"Medium (under 100 MB)" }, { 1073741824, L"Large (under 1 GB)" } };

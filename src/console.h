@@ -1,8 +1,6 @@
-// The console: a strip along the bottom where programs started from Tandem run, each in a tab of its own. Included by main.cpp.
+// The console: where programs started from Tandem run, each in a tab of the bottom panel. Included by main.cpp.
 #pragma once
 
-void Layout();
-constexpr int CON_BAR = 26;
 struct ConView {
     int cw = 7, ch = 15;          // size of a character
     bool follow = true;           // stay at the end as lines arrive
@@ -15,12 +13,11 @@ struct ConView {
 bool ConLive() { return shown && !shown->done && shown->in; }
 TermPos ConFrom() { return std::min(CV.a, CV.b); }
 TermPos ConTo() { return std::max(CV.a, CV.b); }
-int ConHeight(int whole) { return std::clamp(S(outH), S(90), std::max(S(90), showPanel ? whole / 2 : whole * 3 / 4)); }
 // How many characters fit, worked out from the window so that it is right before the console has been opened.
 SIZE ConSize() {
     RECT r;
     GetClientRect(wnd, &r);
-    return { std::clamp<LONG>((r.right - S(12) - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)) / CV.cw, 20, 500), std::clamp<LONG>((ConHeight(r.bottom) - S(CON_BAR + 6)) / CV.ch, 2, 200) };
+    return { std::clamp<LONG>((r.right - S(12) - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)) / CV.cw, 20, 500), std::clamp<LONG>((DockHeight(r.bottom, dockH) - S(DOCK_BAR + 6)) / CV.ch, 2, 200) };
 }
 int ConPage() { RECT r; GetClientRect(con, &r); return std::max(1, (int)(r.bottom - S(6)) / CV.ch); }
 int64_t ConTop() {
@@ -54,19 +51,13 @@ void ConFit() {  // tells the program in view how much room it has
     }
     ConSync();
 }
-void ShowRun(std::shared_ptr<Run> r) {
+void ShowRun(std::shared_ptr<Run> r, bool open = true) {
     shown = r;
     CV.follow = true;
     CV.a = CV.b = {};
-    if (!showOut) { showOut = true; Layout(); }
+    if (open) ShowDock(nullptr);
     ConFit();
-    InvalidateRect(wnd, &outBar, FALSE);
-}
-void HideConsole() {
-    bool focus = GetFocus() == con;
-    showOut = false;
-    Layout();
-    if (focus) SetFocus(A().list);
+    InvalidateRect(wnd, &dockBar, FALSE);
 }
 // Ctrl+C first, so that a program can finish its file. It is ended if it is still there a little later, or if asked again.
 void StopRun(std::shared_ptr<Run> r) {
@@ -76,21 +67,21 @@ void StopRun(std::shared_ptr<Run> r) {
         std::thread([r] { if (WaitForSingleObject(r->proc, 3000) == WAIT_TIMEOUT) TerminateJobObject(r->job, 1); }).detach();
     } else TerminateJobObject(r->job, 1);
     r->stopped = true;
-    InvalidateRect(wnd, &outBar, FALSE);
+    InvalidateRect(wnd, &dockBar, FALSE);
 }
 void CloseRun(std::shared_ptr<Run> r) {
     if (!r->done && r->how != How::App) { StopRun(r); return; }  // a program with a window of its own just leaves the list
     size_t at = std::find(runs.begin(), runs.end(), r) - runs.begin();
     std::erase(runs, r);
-    if (r != shown) { InvalidateRect(wnd, &outBar, FALSE); return; }
+    if (r != shown) { InvalidateRect(wnd, &dockBar, FALSE); return; }
     shown = nullptr;
     for (size_t i = 0; i < runs.size(); i++) if (runs[i]->term && (!shown || i <= at)) shown = runs[i];
-    if (shown) ShowRun(shown); else { ConSync(); InvalidateRect(wnd, &outBar, FALSE); }
+    if (shown) ShowRun(shown, false); else { ConSync(); InvalidateRect(wnd, &dockBar, FALSE); }
 }
 void CloseFinished() {
     std::erase_if(runs, [](auto& r) { return r->done; });
     if (shown && shown->done) { shown = nullptr; for (auto& r : runs) if (r->term) shown = r; }
-    if (shown) ShowRun(shown); else { ConSync(); InvalidateRect(wnd, &outBar, FALSE); }
+    if (shown) ShowRun(shown, false); else { ConSync(); InvalidateRect(wnd, &dockBar, FALSE); }
 }
 void PullLog(std::shared_ptr<Run> r) {
     wstring in;
@@ -105,7 +96,7 @@ void PullLog(std::shared_ptr<Run> r) {
     if (!r->term->reply.empty()) TypeInto(r, std::exchange(r->term->reply, L""));
     if (r->quiet && !Trim(in).empty()) {
         r->quiet = false;
-        if (!showOut || !shown || shown->done) ShowRun(r);  // don't push aside something that is still going
+        if (!DockUp() || (!front && (!shown || shown->done))) ShowRun(r);  // don't push aside a tool, or something that is still going
     }
     if (r != shown) return;
     if (CV.b.line && ConTo().line >= r->term->end()) CV.a = CV.b = {};
@@ -187,10 +178,11 @@ bool OpenInConsole(const wstring& file, const vector<wstring>& more, const wstri
     Toast(err);
     return true;
 }
-void OpenShell() {
+void OpenShell(const wstring& dir = L"", const wstring& with = L"") {
     RunOpts o;
+    o.cwd = dir;
     int n = 0;
-    wstring sh = setJ[L"shell"].str(L"powershell.exe -NoLogo"), err;
+    wstring sh = with.empty() ? setJ[L"shell"].str(L"powershell.exe -NoLogo") : with, err;
     if (LPWSTR* v = CommandLineToArgvW(sh.c_str(), &n)) { o.args.assign(v, v + n); LocalFree(v); }
     if (!o.args.empty()) o.title = Leaf(o.args[0]);
     if (o.title.size() > 4 && Ext(o.title) == L".exe") o.title.resize(o.title.size() - 4);
@@ -266,26 +258,46 @@ wstring RunTime(const Run& r) {
     return b;
 }
 void ConMenu(POINT at);
-void PaintConsoleBar(HDC dc, const std::function<bool(const RECT&)>& isHot) {
-    Fill(dc, outBar, C::bar);
-    Fill(dc, { outBar.left, outBar.top, outBar.right, outBar.top + S(1) }, C::line);
-    int ex = outBar.right - S(4);
+void DockMenu(POINT q);
+void ToolMenu(int id, POINT q);
+void FocusTool() { SetFocus(!front ? con : GetNextDlgTabItem(front->h, nullptr, FALSE)); }
+void PaintDockBar(HDC dc, const std::function<bool(const RECT&)>& isHot) {
+    Fill(dc, dockBar, C::bar);
+    Fill(dc, { dockBar.left, dockBar.top, dockBar.right, dockBar.top + S(1) }, C::line);
+    int ex = dockBar.right - S(4);
     auto word = [&](const wstring& s, const wstring& tip, COLORREF c, std::function<void(bool)> f) {
         int w = TextW(dc, s, fSmall) + S(18);
         ex -= w;
-        RECT q{ ex, outBar.top + S(3), ex + w, outBar.bottom - S(2) };
+        RECT q{ ex, dockBar.top + S(3), ex + w, dockBar.bottom - S(2) };
         if (isHot(q)) Fill(dc, q, C::hot);
         Text(dc, s, q, fSmall, c, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        AddZone(q, tip, f);
+        AddZone(q, tip, f, DockMenu);
     };
-    word(L"Hide", L"Ctrl+` opens it again. Programs keep running", C::dim, [](bool) { HideConsole(); });
-    if (shown && !shown->done) word(shown->stopped && shown->in ? L"Stop now" : L"Stop", shown->stopped ? L"End it without waiting" : shown->in ? L"Presses Ctrl+C, and ends the program if it is still there after 3 seconds" : L"Ends the program", C::warn, [](bool) { StopRun(shown); });
+    word(L"Hide", L"Ctrl+J opens it again. Tools stay open and programs keep running", C::dim, [](bool) { HideDock(); });
+    if (!front && shown && !shown->done) word(shown->stopped && shown->in ? L"Stop now" : L"Stop", shown->stopped ? L"End it without waiting" : shown->in ? L"Presses Ctrl+C, and ends the program if it is still there after 3 seconds" : L"Ends the program", C::warn, [](bool) { StopRun(shown); });
     if (std::any_of(runs.begin(), runs.end(), [](auto& r) { return r->done && r->term; })) word(L"Close finished", L"", C::dim, [](bool) { CloseFinished(); });
     word(L"New shell", L"PowerShell in this folder", C::dim, [](bool) { OpenShell(); });
-    // The newest that fit, plus the one on show.
+    int ox = dockBar.left + S(6);
+    auto chip = [&](const wstring& s, int w, bool on, COLORREF ink) {
+        RECT q{ ox, dockBar.top + S(4), ox + w, dockBar.bottom - S(3) }, x{ q.right - S(20), q.top, q.right, q.bottom };
+        Round(dc, q, S(4), on ? C::sel : isHot(q) ? C::hot : C::bar);
+        Text(dc, s, { q.left + S(8), q.top, x.left, q.bottom }, fSmall, ink);
+        if (isHot(x)) Round(dc, x, S(4), C::hot);
+        Text(dc, L"\uE711", x, fTiny, C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        ox += w + S(4);
+        return std::pair{ q, x };
+    };
+    for (auto& t : tools) {
+        int w = std::min({ TextW(dc, t->title, fSmall) + S(34), S(240), ex - ox - S(4) });
+        if (w < S(50)) break;
+        auto [q, x] = chip(t->title, w, t.get() == front, t.get() == front ? C::text : C::dim);
+        AddZone(q, t->status, [id = t->id](bool) { if (auto* t = ToolById(id)) { ShowDock(t); FocusTool(); } }, [id = t->id](POINT q) { ToolMenu(id, q); }, [id = t->id] { CloseTool(id); });
+        AddZone(x, L"Close", [id = t->id](bool) { CloseTool(id); }, [id = t->id](POINT q) { ToolMenu(id, q); });
+    }
+    // The newest programs that fit, plus the one on show.
     struct Chip { std::shared_ptr<Run> r; wstring s; int w; };
     vector<Chip> chips;
-    int room = ex - outBar.left - S(12);
+    int room = ex - ox - S(6);
     for (size_t i = runs.size(); i-- > 0;) {
         auto r = runs[i];
         if (!r->term) continue;
@@ -295,17 +307,11 @@ void PaintConsoleBar(HDC dc, const std::function<bool(const RECT&)>& isHot) {
         room -= w + S(4);
         chips.push_back({ r, s, w });
     }
-    int ox = outBar.left + S(6);
     for (auto c = chips.rbegin(); c != chips.rend(); ++c) {
         auto r = c->r;
-        RECT q{ ox, outBar.top + S(4), ox + c->w, outBar.bottom - S(3) }, x{ q.right - S(20), q.top, q.right, q.bottom };
-        Round(dc, q, S(4), r == shown ? C::sel : isHot(q) ? C::hot : C::bar);
-        Text(dc, c->s, { q.left + S(8), q.top, x.left, q.bottom }, fSmall, r->done && r->code && !r->stopped ? C::warn : r->done ? C::dim : C::accent);
+        auto [q, x] = chip(c->s, c->w, r == shown && !front, r->done && r->code && !r->stopped ? C::warn : r->done ? C::dim : C::accent);
         AddZone(q, r->command.substr(0, 600) + (r->cwd.empty() ? L"" : L"\nin " + r->cwd) + L"\n" + RunTime(*r), [r](bool) { ShowRun(r); SetFocus(con); }, [r](POINT p) { ShowRun(r); ConMenu(p); }, [r] { CloseRun(r); });
-        if (isHot(x)) Round(dc, x, S(4), C::hot);
-        Text(dc, L"\uE711", x, fTiny, C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        AddZone(x, r->done || r->how == How::App ? L"Close" : L"Stop", [r](bool) { CloseRun(r); });
-        ox += c->w + S(4);
+        AddZone(x, r->done || r->how == How::App ? L"Close" : L"Stop", [r](bool) { CloseRun(r); }, [r](POINT p) { ShowRun(r); ConMenu(p); });
     }
 }
 
@@ -332,18 +338,19 @@ void ConPaste() {
 }
 void ConAll() { if (shown && shown->term) { CV.a = { shown->term->first(), 0 }; CV.b = { shown->term->end(), 0 }; ConSync(); } }
 void ConMenu(POINT at) {
-    if (!shown || !shown->term) return;
+    if (!shown || !shown->term) { DockMenu(at); return; }
     auto r = shown;
     HMENU m = CreatePopupMenu();
     auto add = [&](int id, const wchar_t* s, bool on = true) { AppendMenuW(m, on ? 0 : MF_GRAYED, id, s); };
     add(1, L"Copy\tCtrl+C", CV.a != CV.b); add(2, L"Copy everything"); add(3, L"Copy the command"); add(4, L"Paste\tCtrl+V", ConLive()); add(5, L"Select all");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     add(6, L"Clear"); add(7, L"Stop", !r->done); add(8, L"Close", r->done || r->how == How::App);
-    int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, wnd, nullptr);
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr); add(9, L"New shell"); add(10, L"Close finished programs", std::any_of(runs.begin(), runs.end(), [](auto& r) { return r->done && r->term; })); add(11, L"Hide the bottom panel\tCtrl+J");
+    int c = ShowMenu(m, at, true);
     DestroyMenu(m);
     if (r != shown) return;
     if (c == 1) ConCopy(); else if (c == 2) SetClip(r->term->all()); else if (c == 3) SetClip(r->command); else if (c == 4) ConPaste(); else if (c == 5) ConAll();
-    else if (c == 6) { r->term->clear(); CV.a = CV.b = {}; ConSync(); } else if (c == 7) StopRun(r); else if (c == 8) CloseRun(r);
+    else if (c == 6) { r->term->clear(); CV.a = CV.b = {}; ConSync(); } else if (c == 7) StopRun(r); else if (c == 8) CloseRun(r); else if (c == 9) OpenShell(); else if (c == 10) CloseFinished(); else if (c == 11) HideDock();
 }
 TermPos ConAt(int x, int y, bool round) {
     auto& t = *shown->term;
@@ -378,7 +385,7 @@ LRESULT CALLBACK ConProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Buffered(h, dc, PaintConsole); EndPaint(h, &ps); return 0; }
     case WM_PRINTCLIENT: { RECT r; GetClientRect(h, &r); PaintConsole((HDC)w, r); return 0; }
     case WM_SIZE: SetTimer(h, 1, 150, nullptr); ConSync(); return 0;  // programs redraw everything when their window changes, so wait for the last of it
-    case WM_TIMER: KillTimer(h, 1); if (showOut) ConFit(); return 0;
+    case WM_TIMER: KillTimer(h, 1); if (ConsoleUp()) ConFit(); return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS: InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_VSCROLL: {
         SCROLLINFO s{ sizeof s, SIF_ALL };

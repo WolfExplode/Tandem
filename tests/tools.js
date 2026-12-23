@@ -7,7 +7,7 @@ const until = async (f, ms) => { for (let i = 0; i < (ms || 8000) / 40; i++) { i
 const settle = async () => { await app.sleep(60); await until(() => !state().loading); await app.sleep(60); };
 const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, String(e.stack || e)); } };
 const put = (dir, files) => { app.mkdir(T + '\\' + dir); Object.keys(files).forEach(k => app.writeText(T + '\\' + dir + '\\' + k, files[k])); return T + '\\' + dir; };
-const has = (p) => app.exists(p), read = (p) => has(p) ? app.readText(p) : null;
+const has = (p) => app.exists(p), read = (p) => { try { return has(p) ? app.readText(p) : null; } catch (e) { return null; } };  // it may still be being copied
 const undo = async (f) => { app.act('undo'); return until(f); };
 const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pane.select(sel); await app.sleep(20); } };
 (async () => {
@@ -101,6 +101,20 @@ const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pa
   await step('labels', async () => {
     const d = put('lab', { 'l.txt': 'l' }); await go(d, ['l.txt']); ok('label', app.test('item', 'Green') && state().marks.join() === 'l.txt', state().marks);
     app.rename(d + '\\l.txt', 'm.txt'); await until(() => state().marks.join() === 'm.txt'); ok('labels follow a rename', state().marks.join() === 'm.txt', state().marks);
+  });
+  await step('recycle bin', async () => {
+    const d = put('bin', { 'gone.txt': 'back' }), inBin = () => app.pane.items.filter(i => i.name === 'gone.txt'); await go(d);
+    await app.trash([d + '\\gone.txt']); await settle(); const t0 = Date.now(); app.pane.go('shell:RecycleBinFolder'); await until(() => !state().loading, 20000); lines.push('      Recycle Bin: ' + app.pane.items.length + ' items in ' + (Date.now() - t0) + ' ms');
+    ok('the Recycle Bin opens in the pane', app.pane.tabs.length && inBin().length > 0 && /recycle\.bin/i.test(inBin()[0].path), [state().toast, inBin().length]);
+    app.test('snap', OUT + '\\bin.png'); const newest = inBin().sort((a, b) => b.modified - a.modified)[0]; app.pane.select([newest.path]); app.act('rename'); app.act('cut'); ok('its files are not cut or renamed', /Restore it first/.test(state().toast), state().toast);
+    app.act('bin-restore'); ok('restore', await until(() => read(d + '\\gone.txt') === 'back'), state().toast); await settle(); ok('and it leaves the bin', !app.pane.items.some(i => i.path === newest.path));
+    app.act('bin'); await settle(); ok('back to the folder', app.pane.path === d && names().join() === 'gone.txt', [app.pane.path, names()]);
+  });
+  await step('places open here', async () => {
+    const d = put('here', { 'f.txt': 'f' }); put('here\\in', {}); await go(d); const n = app.pane.tabs.length;
+    app.open(d + '\\in'); await settle(); ok('app.open shows a folder in a tab', app.pane.tabs.length === n + 1 && app.pane.path === d + '\\in', app.pane.path);
+    app.pane.go('shell:Fonts'); await settle(); ok('names such as shell:Fonts work', /\\fonts$/i.test(app.pane.path), app.pane.path);
+    app.pane.go(d + '\\f.txt', { newTab: true }); await settle(); ok('a file opened in a tab shows its folder', app.pane.path === d && app.pane.paths.join() === d + '\\f.txt', [app.pane.path, app.pane.paths]);
   });
   await step('tabs', async () => {
     const a = put('tab-a', {}), b = put('tab-b', {}); put('tab-a\\in', {}); put('tab-b\\in', {});

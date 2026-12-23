@@ -46,7 +46,7 @@ int BarsH() { int h = 0; for (auto& b : barsJ.a) h += BarH(b); return h; }
 bool IsMark(const J& it) { auto t = it[L"type"].str(); return t == L"path" || t == L"tabs" || t == L"folder" || t == L"run"; }
 // How a button looks, whatever it does.
 struct Face { wstring label, tip, glyph, picture; int pic = -1, icon = -1; COLORREF tint = CLR_INVALID; bool on = false, arrow = false, emoji = false; };
-wstring PathName(const wstring& p) { if (p.empty()) return L"This PC"; wstring n = p.size() <= 3 ? p.substr(0, 2) : Leaf(p), x = Ext(n); return (x == L".lnk" || x == L".exe" || x == L".url") && !IsDir(p) ? n.substr(0, n.size() - x.size()) : n; }
+wstring PathName(const wstring& p) { if (p.empty()) return L"This PC"; if (SameText(p, kBinPlace)) return L"Recycle Bin"; wstring n = p.size() <= 3 ? p.substr(0, 2) : Leaf(p), x = Ext(n); return (x == L".lnk" || x == L".exe" || x == L".url") && !IsDir(p) ? n.substr(0, n.size() - x.size()) : n; }
 Face FaceOf(const J& it) {
     Face f;
     wstring t = it[L"type"].str(), id = it[L"id"].str(), name = it[L"name"].str();
@@ -84,10 +84,12 @@ bool OpenInConsole(const wstring& file, const vector<wstring>& more, const wstri
 void Popup(const wchar_t* which, POINT at);
 void OpenPlace(const wstring& raw, bool tab) {
     wstring p = Expand(raw);
+    if (ShellName(p)) { OpenShellName(A(), p, tab); SetFocus(A().list); return; }
+    if (wstring to = LinkedFolder(p); !to.empty()) p = to;
     if (p.empty() || IsDir(p)) { if (tab) NewTab(A(), p, false); else Go(A(), p); SetFocus(A().list); }
-    else if (!Exists(p) && p.rfind(L"shell:", 0)) Toast(L"Can't find " + p);  // shell: names such as shell:RecycleBinFolder
+    else if (!Exists(p)) Toast(L"Can't find " + p);
     else if (OpenInConsole(p, {}, Parent(p))) return;
-    else if ((INT_PTR)ShellExecuteW(wnd, nullptr, p.c_str(), nullptr, Parent(p).c_str(), SW_SHOWNORMAL) <= 32) Toast(L"Couldn't open " + Leaf(p));
+    else if (!OpenOutside(nullptr, p, L"", Parent(p))) Toast(L"Couldn't open " + Leaf(p));
 }
 void OpenTabSet(const J& it) {
     Pane& p = A();
@@ -123,20 +125,23 @@ void RunButton(const J& it) {
     vector<wstring> args;
     wstring e = BarCommand(it, args), rest;
     if (!e.empty()) { Toast(e); return; }
-    if (wstring exe = FindProgram(args[0]); OpenInConsole(exe, { args.begin() + 1, args.end() }, A().t().path)) return;
+    if (args.size() == 1 && (ShellName(args[0]) || IsDir(args[0]))) { OpenPlace(args[0], false); return; }
+    if (wstring exe = FindProgram(args[0], A().t().path); OpenInConsole(exe, { args.begin() + 1, args.end() }, A().t().path)) return;
     for (size_t i = 1; i < args.size(); i++) rest += (i > 1 ? L" " : L"") + QuoteArg(args[i]);
-    if ((INT_PTR)ShellExecuteW(wnd, nullptr, FindProgram(args[0]).c_str(), rest.c_str(), A().t().path.c_str(), SW_SHOWNORMAL) <= 32) Toast(L"Couldn't start " + args[0]);
+    if (!OpenOutside(nullptr, FindProgram(args[0], A().t().path), rest, A().t().path)) Toast(L"Couldn't start " + args[0]);
 }
 void Press(const J& item, RECT r, bool ctrl, bool middle = false);
 void ListMenu(const J& holder, POINT at) {  // the buttons kept inside a drop-down one
     HMENU m = CreatePopupMenu();
     vector<J> all;
+    std::map<UINT, wstring> places;
     std::function<void(HMENU, const J&)> fill = [&](HMENU m, const J& h) {
         for (auto& x : h[L"items"].a) {
             Face f = FaceOf(x);
             wstring t = x[L"type"].str();
             if (t == L"sep") { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); continue; }
             all.push_back(x);
+            if (t == L"path") places[(UINT)all.size()] = x[L"path"].str();
             HBITMAP b = f.picture.empty() ? nullptr : PictureFor(f.picture, S(18)).bmp;
             if (!b) b = f.icon >= 0 ? IconBitmap(t == L"path" ? PathIcon(Expand(x[L"path"].str()), true) : f.icon) : f.emoji || f.glyph.empty() ? nullptr : GlyphBitmap(f.glyph[0], fGlyph, S(18), f.tint == CLR_INVALID ? C::accent : f.tint);
             if (t == L"folder") { HMENU s = CreatePopupMenu(); int id = (int)all.size(); fill(s, x); PictureItem(m, id, f.label, b, 0, s); }
@@ -145,7 +150,7 @@ void ListMenu(const J& holder, POINT at) {  // the buttons kept inside a drop-do
         if (h[L"items"].a.empty()) AppendMenuW(m, MF_GRAYED, 0, L"Empty: drag folders or files onto the button");
     };
     fill(m, holder);
-    int c = ShowMenu(m, at, true);
+    int c = ShowMenu(m, at, true, &places);
     DestroyMenu(m);
     if (c > 0 && c <= (int)all.size()) Press(all[c - 1], {}, GetKeyState(VK_CONTROL) < 0);
 }
@@ -324,16 +329,18 @@ void ResetBars() {
     selItem = -1;
     BarsChanged(was);
 }
+void ButtonEntries(Menu& k, const J& it);
+void UpdateMenu(POINT q);
 void BarMenu(int bar, int item, POINT q) {
     if (bar < 0 || bar >= (int)barsJ.a.size()) return;
     const J it = barsJ.a[bar][L"items"].at(item);
-    wstring t = it[L"type"].str(), path = t == L"path" ? Expand(it[L"path"].str()) : L"";
-    bool file = t == L"path" && !path.empty() && !IsDir(path);
+    wstring t = it[L"type"].str();
     HMENU m = CreatePopupMenu(), show = CreatePopupMenu(), bars = CreatePopupMenu();
     auto add = [&](HMENU to, int id, const wchar_t* s, UINT fl = 0) { AppendMenuW(to, fl, id, s); };
     auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
+    Menu k(m);
     if (item >= 0) {
-        if (t == L"path") { add(m, 1, L"Open"); if (!file) { add(m, 2, L"Open in a new tab"); add(m, 3, L"Open in the other pane"); add(m, 4, L"Folders inside"); } add(m, 5, L"Show in its folder", path.empty() ? MF_GRAYED : 0); sep(); }
+        if (!customizing) { ButtonEntries(k, it); k.sep(); }
         if (t != L"sep" && t != L"gap" && t != L"search" && t != L"addons") {
             add(m, 10, L"Rename the button\u2026");
             if (t == L"path") add(m, 11, L"Change where it goes\u2026"); if (t == L"run") add(m, 11, L"Change the program\u2026");
@@ -354,12 +361,8 @@ void BarMenu(int bar, int item, POINT q) {
     DestroyMenu(m);
     J was = barsJ;
     auto put = [&](J x) { auto& v = Items(barsJ.a[bar]); v.insert(item >= 0 ? v.begin() + std::min((int)v.size(), item + 1) : v.end(), x); BarsChanged(was); };
-    if (c == 1) OpenPlace(path, false);
-    else if (c == 2) OpenPlace(path, true);
-    else if (c == 3) { if (!dual) Do(L"dual"); Go(P[1 - act], path); }
-    else if (c == 4) FolderMenu(A(), path, q);
-    else if (c == 5) { wstring up = Parent(path); Go(A(), up); A().t().wantFocus = up.empty() ? path : Leaf(path); }
-    else if (c == 10) EditButton(bar, item, 1);
+    if (k.act(c)) return;
+    if (c == 10) EditButton(bar, item, 1);
     else if (c == 11) EditButton(bar, item, 2);
     else if (c >= 12 && c <= 14) { Items(barsJ.a[bar])[item].set(L"show", c == 12 ? L"both" : c == 13 ? L"icon" : L"text"); BarsChanged(was); }
     else if (c == 15) { auto& v = Items(barsJ.a[bar]); v.erase(v.begin() + item); selItem = -1; BarsChanged(was); }
@@ -408,7 +411,7 @@ int PaintUpdate(HDC dc, RECT row) {  // the button at the end of the first toolb
     Round(dc, r, S(5), Hot(r) ? Mix(C::accent, C::text, .25) : C::accent);
     Text(dc, L"\uE777", { r.left + S(10), r.top, r.left + S(28), r.bottom }, fGlyph, c);
     Text(dc, L"Update", { r.left + S(32), r.top, r.right, r.bottom }, fBold, c);
-    AddZone(r, L"Restart with the new version. Your tabs stay open.", [](bool) { Restart(); });
+    AddZone(r, L"Restart with the new version. Your tabs stay open.", [](bool) { Restart(); }, UpdateMenu);
     return r.left - S(6);
 }
 void PaintBars(HDC dc, RECT rc) {
@@ -501,7 +504,7 @@ void PaintBars(HDC dc, RECT rc) {
             J rest, list = J::Array();
             for (size_t i = fit; i < ps.size(); i++) if (wstring t = ps[i].it[L"type"].str(); t != L"gap" && t != L"search") list.push(ps[i].it);
             rest.set(L"items", list);
-            AddZone(r, L"More buttons", [rest, r](bool) { POINT q{ r.left, r.bottom }; ClientToScreen(wnd, &q); ListMenu(rest, q); });
+            AddZone(r, L"More buttons", [rest, r](bool) { POINT q{ r.left, r.bottom }; ClientToScreen(wnd, &q); ListMenu(rest, q); }, [bi](POINT q) { BarMenu(bi, -1, q); });
         }
     }
     if (y) Fill(dc, { 0, y - 1, rc.right, y }, Mix(C::bar, C::line, .5));

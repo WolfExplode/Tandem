@@ -3,6 +3,8 @@
 wstring exePath, keepArgs;  // what to start again, and with which --test and --data
 ULONGLONG exeStamp = 0, exeSeen = 0;
 bool updateReady = false, restarting = false;
+bool extraWindow = false;  // opened from a tab; it saves no tabs or settings
+wstring lastWindow;         // what the last new window was started with, for the tests
 RECT updateR{};
 
 ULONGLONG ExeStamp() {
@@ -25,8 +27,8 @@ void CheckUpdate() {  // every few seconds; the file has to stay the same betwee
     InvalidateRect(wnd, nullptr, FALSE);
 }
 void Restart() { restarting = true; PostMessageW(wnd, WM_CLOSE, 0, 0); }
-bool StartAgain() {
-    wstring cmd = QuoteArg(exePath) + L" --after " + std::to_wstring(GetCurrentProcessId()) + keepArgs;
+bool Start(const wstring& args) {
+    wstring cmd = QuoteArg(exePath) + args + keepArgs;
     STARTUPINFOW si{ sizeof si };
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, Parent(exePath).c_str(), &si, &pi)) return false;
@@ -34,6 +36,15 @@ bool StartAgain() {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
+}
+bool OpenWindow(const J& tabs) {
+    lastWindow = L" --window " + QuoteArg(Dump(tabs));
+    return testMode || Start(lastWindow);
+}
+bool StartAgain() {
+    wstring args = L" --after " + std::to_wstring(GetCurrentProcessId());
+    if (extraWindow) { J ts = J::Array(); for (auto& p : P) if (dual || &p == &A()) for (auto& t : p.tabs) ts.push(TabJ(*t)); args += L" --window " + QuoteArg(Dump(ts)); }
+    return Start(args);
 }
 void WaitForOld(DWORD pid) { if (HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid)) { WaitForSingleObject(h, 15000); CloseHandle(h); } }
 

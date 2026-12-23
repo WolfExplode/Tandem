@@ -1,7 +1,7 @@
 // The look of the app. Changes show straight away.
 const S = app.settings, ACCENTS = { 'Teal': '#4DB8A8', 'Blue': '#5B9DF0', 'Purple': '#A98BE8', 'Pink': '#E07FB0', 'Orange': '#E8995A', 'Green': '#7DBB6A', 'Gray': '#9AA4B2' };
 const THEMES = { 'Dark': 'dark', 'Black': 'black', 'Light': 'light' }, name = (o, v) => Object.keys(o).filter(k => o[k] === v)[0];
-app.command({ title: 'Settings', key: 'Ctrl+,', run: () => app.panel({
+app.command({ title: 'Settings', key: 'Ctrl+,', run: () => { let startup = app.startup(); app.panel({
   title: 'Settings',
   fields: [
     { key: 'theme', label: 'Theme', type: 'choice', options: Object.keys(THEMES), value: name(THEMES, S.get('theme', 'dark')) },
@@ -15,12 +15,18 @@ app.command({ title: 'Settings', key: 'Ctrl+,', run: () => app.panel({
     { key: 'console', label: 'Run console programs in here', type: 'check', value: S.get('console', true) },
     { key: 'history', label: 'Remember the folders I open', type: 'check', value: S.get('history', true) },
     { key: 'editsChangeDate', label: 'Editing details updates Modified', type: 'check', value: S.get('editsChangeDate', false) },
-    { key: 'typing', label: 'Typing in a list', type: 'choice', options: ['Filters it', 'Jumps to a name'], value: S.get('typing', 'filter') === 'find' ? 'Jumps to a name' : 'Filters it' }
+    { key: 'typing', label: 'Typing in a list', type: 'choice', options: ['Filters it', 'Jumps to a name'], value: S.get('typing', 'filter') === 'find' ? 'Jumps to a name' : 'Filters it' },
+    { key: 'closeToTray', label: 'Keep running in the tray when closed', type: 'check', value: S.get('closeToTray', true) },
+    { key: 'startup', label: 'Start with Windows, in the tray', type: 'check', value: startup },
+    { key: 'admin', label: 'Run as administrator', type: 'check', value: app.admin() }
   ],
-  change: (v) => {
+  change: (v, p) => {
     const c = v.accent === 'Custom' ? v.custom.trim() : ACCENTS[v.accent];
-    const want = { theme: THEMES[v.theme], checkboxes: v.checkboxes, gridLines: v.gridLines, friendlyDates: v.friendlyDates, autoThumbs: v.autoThumbs, blankUp: v.blankUp, console: v.console, history: v.history, editsChangeDate: v.editsChangeDate, typing: v.typing === 'Filters it' ? 'filter' : 'find' };
+    const want = { theme: THEMES[v.theme], checkboxes: v.checkboxes, gridLines: v.gridLines, friendlyDates: v.friendlyDates, autoThumbs: v.autoThumbs, blankUp: v.blankUp, console: v.console, history: v.history, editsChangeDate: v.editsChangeDate, typing: v.typing === 'Filters it' ? 'filter' : 'find', closeToTray: v.closeToTray };
     if (/^#[0-9a-f]{6}$/i.test(c)) want.accent = c;
     Object.keys(want).forEach(k => { if (S.get(k, null) !== want[k]) S.set(k, want[k]); });
+    // Windows can refuse these two, and then the tick goes away again.
+    if (v.startup !== startup) { startup = app.startup(v.startup); if (startup !== v.startup) p.set('startup', startup); }
+    if (v.admin !== app.admin()) { const now = app.admin(v.admin); if (now !== v.admin) p.set('admin', now); }
   }
-}) });
+}); } });

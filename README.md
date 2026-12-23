@@ -5,9 +5,19 @@ A small, script-friendly two-pane file explorer for Windows. The core browses fi
 - **Tabs** in both panes, in named, colored groups that fold away, move together and can be kept on a toolbar. Shift+click selects a run of tabs and Ctrl+click adds one, then right-click to group, color, move or close the others.
 - **Toolbars** you arrange yourself: drag folders, files and programs onto them, or right-click and choose Customize for every command, drop-down buttons, your own programs, names and icons. Coming from Directory Opus? Tools > Windows > Bring over Directory Opus copies its toolbar, favorites and icons.
 - **History** of the folders you opened, by day and searchable (Ctrl+Shift+H).
+- **Recycle Bin** as a page in a pane: see where each file was, and restore it.
 - **Flat view** of everything inside a folder, filling in as it reads (Ctrl+B).
-- **Console** along the bottom (Ctrl+`): scripts and command-line programs you start run in it, in tabs, instead of opening windows. You can type into them. Turn it off in Settings.
+- **Bottom panel** (Ctrl+J) that tools such as Find files share with the console, each in a tab. Drag its top edge to resize it, down to collapse it to a bar, and up to open it again.
+- **Console** in the bottom panel (Ctrl+`): scripts and command-line programs you start run in it instead of opening windows. You can type into them. Turn it off in Settings.
 - **This PC** with each drive's kind, free space and file system, plus network places.
+- **Right-click anything:** drives, This PC, the Recycle Bin, folders in the path or tree, toolbar buttons, tabs, column headings, the status bar, dividers, stars and tags each have a menu of their own. In the lists that drop down, right-click a folder to open it in a new tab, copy its path and so on.
+- **Always ready:** closing the window keeps Tandem in the tray, so it opens at once. Quit from the tray icon or the Help menu.
+
+Settings (Ctrl+,) also has **Start with Windows** and **Run as administrator**, both off at first. With administrator on, Windows asks each time you open Tandem after quitting it. Turn on both and it uses a scheduled task, so signing in doesn't ask. As administrator:
+
+- Files and programs you open run without administrator rights, as long as Explorer is running. The console, addons, and the other entries Windows adds to the right-click menu keep them.
+- Windows blocks dragging files in from programs without those rights, such as Explorer or a browser. Copy and paste works.
+- Mapped network drives may be missing. Use the `\\server\share` path instead.
 
 Ctrl+K finds any command, tab or folder by name.
 

@@ -4,7 +4,7 @@ const lines = []; let bad = 0;
 const ok = (name, cond, extra) => { if (!cond) bad++; lines.push((cond ? 'ok    ' : 'FAIL  ') + name + (cond ? '' : '   got: ' + JSON.stringify(extra))); };
 const con = (...a) => app.test('console', ...a), state = () => app.test('state', 99);
 const until = async (f, ms) => { for (let i = 0; i < (ms || 8000) / 40; i++) { if (f()) return true; await app.sleep(40); } return false; };
-const PART = app.env('TANDEM_PART'), NAME = OUT + '\\console' + PART + '.txt', PARTS = { terminal: '1', live: '2', children: '3', app: '3', opening: '4', shell: '4' };  // the parts run side by side
+const PART = app.env('TANDEM_PART'), NAME = OUT + '\\console' + PART + '.txt', PARTS = { terminal: '1', tools: '1', live: '2', children: '3', app: '3', opening: '4', shell: '4' };  // the parts run side by side
 const step = async (n, f) => { if (PART && PARTS[n] !== PART) return; try { await f(); } catch (e) { ok(n, false, String(e.stack || e)); } app.writeText(NAME, lines.join('\n') + '\nNOT FINISHED'); };
 const py = (code, o) => app.run(['python', '-c', code], Object.assign({ title: 'py' }, o));
 const open = async (name) => { app.pane.go(D); await until(() => !state().loading && app.pane.items.some(i => i.name === name)); app.pane.select([name]); app.test('key', 13); };
@@ -19,6 +19,22 @@ const last = () => { const r = con().runs; return r[r.length - 1]; };
     r = await py('for i in range(3000): print("line", i)'); const l = r.output.split('\r\n'); r = await py('print("="*' + con().cols + ');print("below")'); ok('a ruled line is a line', /=\r\nbelow$/.test(r.output), r.output); ok('nothing is lost', l.length === 3000 && l.every((x, i) => x === 'line ' + i), [l.length, l.slice(0, 3), l.slice(-3)]);
     r = await py('import sys;sys.exit("went wrong")'); ok('errors shown', r.code === 1 && r.output === 'went wrong', r);
     const hid = await py('import sys;print(sys.stdout.isatty());print("a\\tb"+"y"*500)', { show: 'hidden' }); ok('hidden output is exact', hid.output === 'False\r\na\tb' + 'y'.repeat(500) + '\r\n', hid);
+  });
+  await step('tools', async () => {
+    const T = (...a) => app.test('tools', ...a), S = () => app.test('state', 99), cmd = (n) => app.test('command', n), shut = []; let t;
+    con('finished'); if (con().open) app.act('output'); ok('starts hidden', !T().up, T());
+    cmd('Find files'); cmd('Batch rename'); t = T(); ok('tools share the panel as tabs', t.tabs.join() === 'Find files,Batch rename' && t.front === 'Batch rename' && t.up, t);
+    app.test('fill', { find: 'kept' }); T('show', 'Find files'); ok('one is in view', S().panel === 'Find files' && /Fill in what/.test(S().status), S().status);
+    cmd('Batch rename'); ok('opening one again keeps its place', T().tabs.join() === 'Find files,Batch rename', T());
+    con('drag', 320); t = T(); ok('one edge resizes them', Math.abs(t.tall - 320) < 3, t); T('show', 'Find files'); ok('all alike', Math.abs(T().tall - 320) < 3, T());
+    con('drag', 10); t = T(); ok('and collapses them', t.shut && t.tall < 30 && t.front === 'Find files', t); con('drag', 280); t = T(); ok('and opens them', t.up && Math.abs(t.tall - 280) < 3, t);
+    app.act('bottom'); ok('hidden with the tools kept', !T().up && T().tabs.length === 2, T()); app.act('bottom'); ok('and back as it was', T().up && T().front === 'Find files', T());
+    await py('print("hi")'); t = T(); ok('a program comes into view beside them', t.up && !t.front && t.tabs.length === 2 && con().text === 'hi', t); app.test('snap', OUT + '\\bottom-console.png');
+    T('show', 'Batch rename'); T('esc'); ok('closing one shows the next', T().front === 'Find files', T()); T('esc'); ok('and then the console that was there', con().open && T().up, T());
+    app.act('output'); cmd('Find files'); T('esc'); ok('or nothing, if nothing was', !T().up, T());
+    const a = app.panel({ title: 'One', fields: [{ key: 'x', value: 'first' }], close: () => shut.push('a') }), b = app.panel({ title: 'Two', fields: [{ key: 'x', value: 'second' }], close: () => shut.push('b') });
+    a.set('x', 'changed'); a.status('quietly'); ok('a tool out of view can be changed', a.values.x === 'changed' && b.values.x === 'second' && S().panel === 'Two' && S().status === '', [a.values, b.values, S().panel]);
+    a.close(); ok('and closed', shut.join() === 'a' && T().front === 'Two' && a.values.x === undefined, [shut, T()]); b.close(); ok('each tells its own addon', shut.join() === 'a,b' && !T().up, [shut, T()]);
   });
   await step('live', async () => {
     const p = py('import time\nfor i in range(3): print("tick",i); time.sleep(.5)'); ok('output arrives while it runs', await until(() => /tick 1/.test(con().text)) && !last().done, con().text); await p;
@@ -47,7 +63,11 @@ const last = () => { const r = con().runs; return r[r.length - 1]; };
   });
   await step('shell', async () => {
     app.act('shell'); ok('a shell', await until(() => /PS .*& \(1\)> ?$/.test(con().text), 15000), con().text); con('type', 'Write-Output (6*7)\r'); ok('answers', await until(() => /\n42\r\n/.test(con().text)), con().text);
-    const was = con().cols; app.test('snap', OUT + '\\console.png'); con('height', 400); await app.sleep(500); ok('grows', con().rows > 15, con()); con('type', 'exit\r'); ok('and leaves', await until(() => last().done), con().text);
+    const was = con().cols; app.test('snap', OUT + '\\console.png'); con('height', 400); await app.sleep(500); ok('grows', con().rows > 15, con());
+    const rows = con().rows; con('drag', 10); await app.sleep(500); app.test('snap', OUT + '\\console-shut.png'); let c = con(); ok('dragging it down leaves the bar, and the program as it was', c.open && c.shut && c.height === 400 && c.live && c.rows === rows, c);
+    con('drag', 300); c = con(); ok('dragging the bar up opens it', c.open && !c.shut && Math.abs(c.height - 300) < 3, c);
+    con('drag', 10); app.act('output'); c = con(); ok('so does the command, as tall as before', c.open && !c.shut && Math.abs(c.height - 300) < 3, c);
+    con('type', 'exit\r'); ok('and leaves', await until(() => last().done), con().text);
     ok('select all', con('all').indexOf('42') > 0, con('all'));
   });
   lines.push(bad ? bad + ' FAILED' : 'ALL PASSED'); app.writeText(NAME, lines.join('\n')); app.test('quit');

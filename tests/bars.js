@@ -40,6 +40,12 @@ const dirs = ['a', 'b', 'c', 'd', 'e'].map(n => R + '\\' + n);
     const g = app.test('group', 'new', [1, 2], 'Fold'); app.test('group', 'fold', g[0].id, true); await settle();
     click(3, 4); ok('tabs folded away are left out', picked() === '0,3', picked()); click(0, 0); await settle();
   });
+  await step('tabs to a window or the other pane', async () => {
+    app.pane.tabs = dirs.map((p, i) => ({ path: p, current: i === 0, lock: i === 2 })); app.other.tabs = [{ path: B }]; await settle();
+    const w = app.test('group', 'window', [1, 2]); await settle(); ok('tabs move to a new window', tabs() === 'a d e' && /--window/.test(w) && w.includes('one') === false && /Bars/.test(w), [tabs(), w]);
+    app.test('group', 'across', [1]); await settle(); ok('a tab moves to the other pane', state().act === 1 && tabs() === 'two d' && app.other.tabs.length === 2, tabs());
+    app.pane.tabs = [{ path: B }]; await settle(); app.test('group', 'across', [0]); await settle(); ok('the only tab stays and a copy goes', app.other.tabs.length === 1 && app.pane.path === B && state().act === 0, tabs());
+  });
   await step('dragging tabs', async () => {
     app.pane.tabs = dirs.map((p, i) => ({ path: p, current: i === 0 })); await settle(); const id = app.test('group', 'new', [1, 2], 'Work')[0].id; await settle();
     let s = where().strip[0]; const at = n => s.filter(x => x.tab === n)[0].r;  // a [Work b c] d e

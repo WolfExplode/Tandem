@@ -31,6 +31,7 @@ inline const wchar_t* kPrelude = LR"JS(
   function pane(which) {
     return {
       get path() { return native('pane.path', which); },
+      get shown() { return native('pane.shown', which); },
       get selected() { return native('pane.items', which, true); },
       get items() { return native('pane.items', which, false); },
       get paths() { return this.selected.map(function (i) { return i.path; }); },
@@ -45,6 +46,7 @@ inline const wchar_t* kPrelude = LR"JS(
     };
   }
   g.__make = function (id) {
+    function job() { return later.apply(null, [].slice.call(arguments).concat([id])); }  // closing one of this addon's panels stops it
     var app = {
       name: id,
       pane: pane(0), other: pane(1),
@@ -78,20 +80,20 @@ inline const wchar_t* kPrelude = LR"JS(
       run: function (args, o) { o = o || {}; return later('run', [].concat(args).map(String), o.cwd || '', o.title || '', o.show || 'console'); },
       open: function (p, o) { native('open', p, o || {}); },
       panel: function (o) {
-        var id, p = {
-          get values() { return native('panel.values', id) || {}; },
-          set: function (k, v) { native('panel.set', id, k, v); },
-          preview: function (t) { native('panel.preview', id, [].concat(t).join('\n')); },
-          status: function (t) { native('panel.status', id, String(t)); },
-          show: function (keys, on) { native('panel.show', id, [].concat(keys), on !== false); },
-          button: function (i, o) { native('panel.button', id, i, o); },
-          rows: function (r) { native('panel.rows', id, r); },
-          close: function () { native('panel.close', id); }
+        var no, p = {
+          get values() { return native('panel.values', no) || {}; },
+          set: function (k, v) { native('panel.set', no, k, v); },
+          preview: function (t) { native('panel.preview', no, [].concat(t).join('\n')); },
+          status: function (t) { native('panel.status', no, String(t)); },
+          show: function (keys, on) { native('panel.show', no, [].concat(keys), on !== false); },
+          button: function (i, o) { native('panel.button', no, i, o); },
+          rows: function (r) { native('panel.rows', no, r); },
+          close: function () { native('panel.close', no); }
         };
         function run(f, v) { if (!f) return; var r = f(v, p); if (r && typeof r.then === 'function') r.then(null, report); }
         var bs = o.buttons || [];
-        id = native('panel.open', { title: o.title, height: o.height, fields: o.fields || [], buttons: bs.map(function (b) { return b.label; }) },
-          reg(function (i, v) { run(bs[i].run, v); }), reg(function (v) { run(o.change, v); }), reg(function () { if (o.close) o.close(); }), reg(o.cell && function (k, v) { var r = o.cell(k, v, p); if (r && typeof r.then === 'function') r.then(null, report); }), o.rows || null);
+        no = native('panel.open', { title: o.title, height: o.height, fields: o.fields || [], buttons: bs.map(function (b) { return b.label; }) },
+          reg(function (i, v) { run(bs[i].run, v); }), reg(function (v) { run(o.change, v); }), reg(function () { if (o.close) o.close(); }), reg(o.cell && function (k, v) { var r = o.cell(k, v, p); if (r && typeof r.then === 'function') r.then(null, report); }), o.rows || null, id);
         run(o.change, p.values);
         return p;
       },
@@ -105,23 +107,23 @@ inline const wchar_t* kPrelude = LR"JS(
       find: function (o) {
         o = Object.assign({}, o, { dirs: [].concat(o.dirs || []) });
         if (o.progress) o.progress = reg(o.progress);
-        return later('find', o);
+        return job('find', o);
       },
-      hash: function (p, kind) { return later('hash', p, kind || 'sha256'); },
-      property: function (p, name) { return later('getprop', p, name); },
+      hash: function (p, kind) { return job('hash', p, kind || 'sha256'); },
+      property: function (p, name) { return job('getprop', p, name); },
       setProperty: function (p, name, v) { native('setprop', p, name, String(v)); },
       meta: function (p) { return later('meta', p); },
       setMeta: function (list, label) { return later('setmeta', [].concat(list), label || ''); },
       attributes: function (p, o) { native('attributes', p, o); },
       link: function (target, at, kind) { native('link', target, at, kind || 'shortcut'); },
-      convertImage: function (from, to, o) { return later('image', from, to, o || {}); },
-      joinFiles: function (parts, to) { return later('join', parts, to); },
-      splitFile: function (p, size, dir) { return later('split', p, size, dir); },
+      convertImage: function (from, to, o) { return job('image', from, to, o || {}); },
+      joinFiles: function (parts, to) { return job('join', parts, to); },
+      splitFile: function (p, size, dir) { return job('split', p, size, dir); },
       copyAs: function (pairs) { return later('pairs', 'copy', pairs); },
       moveAs: function (pairs) { return later('pairs', 'move', pairs); },
       renameAll: function (pairs) { return native('renameall', pairs); },
       made: function (label, paths) { native('made', label, [].concat(paths)); },
-      stop: function () { native('stop'); },
+      stop: function () { native('stop', id); },
       wallpaper: function (p) { native('wallpaper', p); },
       toast: function (t) { native('toast', String(t)); },
       ask: function (title, def) { return native('ask', title, def || ''); },
@@ -145,6 +147,8 @@ inline const wchar_t* kPrelude = LR"JS(
       env: function (n) { return native('env', n); },
       formatSize: function (n) { return native('fmtsize', n); },
       folderSize: function (p) { return later('foldersize', p); },
+      startup: function (on) { return native('startup', on); },
+      admin: function (on) { return native('admin', on); },
       disk: function (p) { return native('disk', p); },
       everything: function (q, o) { o = o || {}; return later('everything', q, o.max || 5000, (o.matchCase ? 1 : 0) | (o.wholeWords ? 2 : 0) | (o.matchPath ? 4 : 0) | (o.matchAccents ? 16 : 0)); },
       sleep: function (ms) { return later('sleep', ms); },
