@@ -4,10 +4,12 @@ async function plan(v) {
   const from = v.from.replace(/\\+$/, ''), to = v.to.replace(/\\+$/, ''), a = from.toLowerCase() + '\\', b = to.toLowerCase() + '\\';
   if (!from || !to || !app.exists(v.from) || !app.exists(v.to)) throw new Error('Choose two folders that exist');
   if (a.startsWith(b) || b.startsWith(a)) throw new Error('One folder is inside the other');
-  const look = (dir) => app.find({ dirs: dir, kind: 'both', skip: v.skip, hidden: true });
-  const [left, right] = await Promise.all([look(v.from), look(v.to)]);
+  const unread = {}, look = (dir) => app.find({ dirs: dir, kind: 'both', skip: v.skip, hidden: true, limit: 1e9, progress: (x) => { unread[dir] = x.unread; } });
+  const [left, right] = await Promise.all([look(v.from), look(v.to)]), shut = (unread[v.from] || 0) + (unread[v.to] || 0);
+  // What is in such a folder would look as if it had been removed.
+  if (shut && v.mode !== MODES[0]) throw new Error(shut + (shut === 1 ? ' folder' : ' folders') + ' couldn\'t be read, so only "' + MODES[0] + '" is safe here');
   const map = (l) => new Map(l.map(f => [f.rel.toLowerCase(), f])), L = map(left), R = map(right);
-  const job = { folders: [], copy: [], trash: [], lines: [], clash: 0 };
+  const job = { folders: [], copy: [], trash: [], lines: [], clash: 0, shut };
   const newer = (x, y) => x.modified - y.modified > 2000;
   const send = (f, dir, old) => {
     if (f.isDir) { job.folders.push(dir + '\\' + f.rel); return; }
@@ -40,7 +42,7 @@ async function plan(v) {
   job.folders.sort((x, y) => x.length - y.length);
   return job;
 }
-const tell = (j) => j.copy.length + ' to copy, ' + j.trash.length + ' to replace or remove, ' + j.folders.length + ' new folders' + (j.clash ? ', ' + j.clash + ' skipped (a file and a folder share a name)' : '');
+const tell = (j) => j.copy.length + ' to copy, ' + j.trash.length + ' to replace or remove, ' + j.folders.length + ' new folders' + (j.clash ? ', ' + j.clash + ' skipped (a file and a folder share a name)' : '') + (j.shut ? ', ' + j.shut + (j.shut === 1 ? ' folder' : ' folders') + ' couldn\'t be read' : '');
 // One job at a time: a second press while working does nothing.
 let busy = false;
 const alone = (f) => async (v, p) => { if (busy) return; busy = true; try { await f(v, p); } finally { busy = false; } };

@@ -1,3 +1,5 @@
+// Batch rename, and renaming from the clipboard.
+
 // Renames many files at once, with a live preview. Leave a field empty to skip it.
 const pad = (n, w) => { let s = String(n); while (s.length < w) s = '0' + s; return s; };
 const CASES = {
@@ -74,3 +76,16 @@ app.command({
   }
 });
 app.on('select', () => { if (panel) show(panel.values, panel); });
+
+// F1 renames the selected item to the clipboard text. The extension is kept, and
+// characters Windows doesn't allow in names become "_".
+app.command({
+  title: 'Rename from clipboard', key: 'F1', group: 'Rename',
+  run: () => {
+    const item = app.pane.selected[0];
+    if (!item) return app.toast('Select a file first');
+    const clean = app.clipboard.trim().replace(/[\\/:*?"<>|\r\n\t]+/g, '_');
+    const name = app.ask('Rename "' + item.name + '" to', clean);
+    if (name) app.rename(item.path, name + item.ext);
+  }
+});

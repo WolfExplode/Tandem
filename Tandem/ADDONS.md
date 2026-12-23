@@ -21,7 +21,7 @@ app.button({
 |---|---|
 | `app.button({label, icon, tip, run, ctrl, source})` | Toolbar button. `ctrl` runs on Ctrl+click. `icon` is an emoji or a Segoe MDL2 code. `source` is the path of a script the button runs, such as a `.py`, and adds "Edit the script it runs" to its menu |
 | `app.command({title, key, group, run, source})` | Entry in the Tools menu, with a shortcut such as `'Ctrl+Shift+K'`. `group` puts it in a submenu. `run` gets `{held}`, true while the key repeats. If it returns `false`, the key does what it usually does. `source` works as for a button |
-| `app.menu({label, group, when(items), run(items)})` | Right-click entry |
+| `app.menu({label, group, when(items), run(items)})` | Right-click entry. `label` can be a function of the items that gives the text, or `''` to leave the entry out |
 | `app.panel({title, fields, buttons, change})` | A form in a tab of the bottom panel (see below) |
 | `app.mark(path, {color, icon})` | Colors a name or puts a mark beside it. `null` clears it. Set these again each time the addon loads |
 | `app.column({title, width, align, value(item)})` | Column. Return text, a number, or `{text, sort}`; promises work too |
@@ -57,7 +57,7 @@ app.panel({
 - `change` runs when the panel opens and shortly after each edit. Enter presses the first button and Esc closes the panel
 - The panel has `.values`, `.set(key, value)`, `.preview(text or lines)`, `.status(text)`, `.button(position, {label, hidden})`, `.show(keys, on)` (fields start out of sight with `hidden: true`) and `.close()`
 
-`batch-rename.js` is a full example.
+`rename.js` is a full example.
 
 ### Rows
 
@@ -139,9 +139,10 @@ An item has `name`, `path`, `ext`, `isDir`, `size` and `modified` (milliseconds)
   - `'hidden'`: only you see it. `output` is exact, so use this when you read it
   - `'window'`: a separate console window. `'detach'`: on its own, unseen
 - `cwd`, `title`
+- `heard(text)` gets the output as it comes, with its color codes, until it returns `true`
 - Programs in the console find `TANDEM_CONSOLE=1` in their environment. `pythonw`, `pyw` and `javaw` are run as `python`, `py` and `java`, so that they can be heard
 - What a program starts shares its console too, unless it asks Windows for a new window (`start` in a batch file does) or keeps the output to itself
-- For very long selections pass `app.listFile(paths)`, a UTF-8 text file with one path per line
+- For very long selections pass `app.listFile(paths)`, a UTF-8 text file with one path per line. Tandem deletes it after a day
 
 For a tool that deserves a window of its own, see [apps/README.md](apps/README.md).
 
@@ -158,7 +159,7 @@ For a tool that deserves a window of its own, see [apps/README.md](apps/README.m
 
 - Files: `readText`, `writeText`, `exists`, `list`, `rename`, `mkdir` (one path or a list), and `copy`, `move`, `trash` (these three return promises)
 - More files: `copyAs(pairs)` and `moveAs(pairs)` take `[[from, to], ...]` with full paths. `renameAll(pairs)` returns `{done, problem}` and handles swapped names
-- `find({dirs, names, skip, contains, kind, deep, hidden, minSize, maxSize, after, before, tags, stars})` returns a promise of items with `rel`, the path inside the folder. For more, give it rules (see below)
+- `find({dirs, names, skip, contains, kind, deep, hidden, minSize, maxSize, after, before, tags, stars, limit})` returns a promise of items with `rel`, the path inside the folder. It stops at 100,000 unless `limit` says otherwise. For more, give it rules (see below)
 - `hash(path, 'sha256' or 'md5')`, `convertImage(from, to, {width, height, rotate, quality})`, `splitFile(path, size, folder)`, `joinFiles(parts, to)`: promises. `stop()` ends any that this addon is running, and `find`
 - `await meta(path)` gives a file's details: `title`, `artist`, `album`, `year`, `comment`, `tags` (a list), `rating` (0 to 5), `cover` (true or false) and more, with `editable` listing what can be changed. `await setMeta([{path, title, tags, rating, cover}], 'Undo label')` changes them in one step that can be undone, and gives a list of problems. `cover` takes a picture file, and `''` clears a field
 - `attributes(path, {readonly, hidden, system, archive, modified, created})`, `property(path, 'System.Title')` (a promise), `setProperty(path, name, value)`, `link(target, at, 'shortcut' / 'symbolic' / 'hard')`, `wallpaper(path)`
@@ -189,7 +190,7 @@ await app.find({ dirs: 'D:\\Papers', where: { match: 'all', rules: [
 - `{what: 'is', value}` is `file`, `folder`, `link`, `readonly`, `hidden`, `system`, `archive`, `compressed`, `encrypted`, `offline`, `pinned` or `notIndexed`
 - `not: true` turns a rule around. A file that can't be tested, such as one that can't be read, passes neither way
 - Contents covers text files up to 64 MB, Word, Excel and PowerPoint files, PDFs, and other documents that Windows has a reader for. Scanned pages have no text to find
-- Beside `where`: `from` (a list of paths to look at instead of whole folders), `partial: true` (keep what was found when stopped) and `progress({looked, found, unread})`
+- Beside `where`: `from` (a list of paths to look at instead of whole folders), `partial: true` (keep what was found when stopped) and `progress({looked, found, unread})`. `unread` counts the files and folders that couldn't be read
 
 `skip` takes names, wildcards and paths. `node_modules\*` keeps the folder and leaves out what is in it.
 

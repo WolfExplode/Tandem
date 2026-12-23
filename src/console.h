@@ -87,6 +87,7 @@ void PullLog(std::shared_ptr<Run> r) {
     wstring in;
     { std::lock_guard l(r->mx); in.swap(r->incoming); r->posted = false; }
     if (in.empty()) return;
+    if (auto f = r->listen; f && f(in)) r->listen = nullptr;
     if (!r->term) {
         AppendLog(r->log, r->line, in);
         if (r->log.size() > 8000000) { size_t c = r->log.find(L'\n', 4000000); c = c == wstring::npos ? 4000000 : c + 1; r->log.erase(0, c); r->line = r->line > c ? r->line - c : 0; }
@@ -344,7 +345,7 @@ void ConCopy() { if (shown && shown->term && CV.a != CV.b) { SetClip(shown->term
 void ConPaste() {
     wstring s, r;
     if (!ConLive() || !OpenClipboard(wnd)) return;
-    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* q = (const wchar_t*)GlobalLock(h)) { s.assign(q, wcsnlen(q, GlobalSize(h) / 2)); GlobalUnlock(h); }
+    s = ClipText();
     CloseClipboard();
     for (size_t i = 0; i < s.size(); i++) if (s[i] == L'\n') { if (!i || s[i - 1] != L'\r') r += L'\r'; } else if (s[i] == L'\r' || s[i] == L'\t' || s[i] >= 32) r += s[i];
     if (shown->term->bracket) r = L"\x1b[200~" + r + L"\x1b[201~";

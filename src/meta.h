@@ -348,7 +348,7 @@ struct Id3 {
     }
     void Set(const MetaField& m, const wstring& v) {
         string id = m.id3;
-        char enc;
+        char enc = 0;
         if (id == "COMM") {
             string old = "eng";
             if (F* x = Comment()) { old = x->d.substr(1, 3); f.erase(f.begin() + (x - f.data())); }

@@ -260,7 +260,7 @@ bool BarMove(POINT q, bool ctrl) {
     InvalidateRect(wnd, nullptr, FALSE);
     return true;
 }
-bool BarUp(POINT q, bool ctrl) {
+bool BarUp(bool ctrl) {
     BarDrag d = std::move(BD);
     BD = {};
     if (!d.on) return false;
@@ -722,7 +722,7 @@ LRESULT CALLBACK CustomProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSELEAVE: InvalidateRect(h, nullptr, FALSE); return 0;
-    case WM_LBUTTONUP: if (CW.from >= 0) { CW.from = -1; if (BD.on && BD.aim.bar < 0) BD = {}; else BarUp(toMain(), false); ReleaseCapture(); InvalidateRect(h, nullptr, FALSE); InvalidateRect(wnd, nullptr, FALSE); } return 0;
+    case WM_LBUTTONUP: if (CW.from >= 0) { CW.from = -1; if (BD.on && BD.aim.bar < 0) BD = {}; else BarUp(false); ReleaseCapture(); InvalidateRect(h, nullptr, FALSE); InvalidateRect(wnd, nullptr, FALSE); } return 0;
     case WM_LBUTTONDBLCLK: if (q.x < S(300) && q.y > S(48)) { int i = (q.y - S(52) + CW.scroll) / S(27); if (i >= 0 && i < (int)CW.list.size() && CW.list[i].head.empty()) { int b = selBar >= 0 && selBar < (int)barsJ.a.size() ? selBar : 0; BarAimed a; a.bar = b; a.item = Chosen() ? selItem + 1 : (int)barsJ.a[b][L"items"].a.size(); DropItem(CW.list[i].it, a, -1, -1, true); } } return 0;
     case WM_KEYDOWN: if (w == VK_ESCAPE) Customize(false); else if (w == VK_DELETE && Chosen()) { J was = barsJ; auto& v = Items(barsJ.a[selBar]); v.erase(v.begin() + selItem); selItem = -1; BarsChanged(was); } return 0;
     case WM_CLOSE: Customize(false); return 0;

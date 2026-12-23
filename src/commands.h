@@ -54,6 +54,15 @@ void AddShellMenu(const Tab& t, const vector<wstring>& sel, HMENU m) {
         if (i < GetMenuItemCount(m) && line(i) && line(i - 1)) DeleteMenu(m, i, MF_BYPOSITION);  // two lines in a row
     }
 }
+// What an addon's entry is called for these items, or nothing if it isn't offered. One without a name of its own gets it from "when".
+wstring Offered(const MenuItem& x, const J& items) {
+    if (!x.when) return x.label;
+    J r = js->Call(x.when, J::Array().push(items));
+    if (!x.label.empty()) return r.b() ? x.label : L"";
+    wstring s;
+    for (wchar_t c : r.str().substr(0, 120)) s += c < 32 ? L' ' : c;
+    return s;
+}
 void ItemMenu(Pane& p, POINT at) {
     Tab& t = p.t();
     if (t.bin) { BinMenu(p, at); return; }
@@ -66,10 +75,12 @@ void ItemMenu(Pane& p, POINT at) {
     vector<int> cb;
     std::map<wstring, HMENU> groups;
     if (js) for (auto x : vector<MenuItem>(menus)) {
-        if (x.when && !js->Call(x.when, J::Array().push(items)).b()) continue;
+        wstring name = Offered(x, items);
+        if (name.empty()) continue;
+        if (x.label.empty()) for (size_t i = 0; (i = name.find(L'&', i)) != wstring::npos; i += 2) name.insert(i, 1, L'&');
         cb.push_back(x.cb);
         if (!x.group.empty() && !groups.count(x.group)) { groups[x.group] = CreatePopupMenu(); AppendMenuW(m, MF_POPUP, (UINT_PTR)groups[x.group], x.group.c_str()); }
-        AppendMenuW(x.group.empty() ? m : groups[x.group], 0, ++n, x.label.c_str());
+        AppendMenuW(x.group.empty() ? m : groups[x.group], 0, ++n, name.c_str());
     }
     if (n) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     if (t.visits) {
@@ -402,7 +413,7 @@ bool Paste(const wstring& dest) {
         if (HANDLE e = GetClipboardData(RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT))) if (auto* d = (DWORD*)GlobalLock(e)) { cut = (*d & DROPEFFECT_MOVE) && !(*d & DROPEFFECT_COPY); GlobalUnlock(e); }
     } else if (!IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW)) && !IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_SHELLIDLIST))) {
         if (HANDLE b = GetClipboardData(CF_BITMAP)) bmp = (HBITMAP)CopyImage(b, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
-        else if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* q = (const wchar_t*)GlobalLock(h)) { text.assign(q, wcsnlen(q, GlobalSize(h) / 2)); GlobalUnlock(h); }
+        else text = ClipText();
     }
     if (cut) EmptyClipboard();
     CloseClipboard();

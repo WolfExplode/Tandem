@@ -255,7 +255,7 @@ void PathMenu(int pi, POINT q) {
     } else {
         k.add(L"Type a path\tAlt+D", [] { Do(L"path"); });
         wstring to;
-        if (OpenClipboard(wnd)) { if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* s = (const wchar_t*)GlobalLock(h)) { to = Trim(wstring(s, wcsnlen(s, std::min<size_t>(GlobalSize(h) / 2, 2000)))); GlobalUnlock(h); } CloseClipboard(); }
+        if (OpenClipboard(wnd)) { to = Trim(ClipText().substr(0, 2000)); CloseClipboard(); }
         if (to.size() > 1 && to.front() == L'"' && to.back() == L'"') to = to.substr(1, to.size() - 2);
         bool goes = to.size() > 2 && (to[1] == L':' || to.rfind(L"\\\\", 0) == 0) && to.find_first_of(L"\r\n") == wstring::npos;
         k.add(L"Go to the copied path", [pi, to] { Go(P[pi], to); }, goes);

@@ -248,7 +248,7 @@ J PanelOp(const wstring& op, const J& a) {
     if (op == L"panel.view") {
         auto* v = ViewByKey(tp, a.at(1).str());
         if (!v) return Fail(L"This panel has no view called \"" + a.at(1).str() + L"\"");
-        FillView(tp, *v, a.at(2));
+        FillView(*v, a.at(2));
     }
     if (op == L"panel.picked") { auto* v = ViewByKey(tp, a.at(1).str()); return v ? ToJ(PickedIn(*v)) : J::Array(); }
     if (op == L"panel.look") for (auto& f : tp.f) if (f.key == a.at(1).str()) {

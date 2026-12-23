@@ -36,6 +36,12 @@ using std::wstring;
 template <class T> using Com = Microsoft::WRL::ComPtr<T>;
 
 // ---------- strings ----------
+// The text on the clipboard, which must be open.
+inline std::wstring ClipText() {
+    std::wstring s;
+    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* q = (const wchar_t*)GlobalLock(h)) { s.assign(q, wcsnlen(q, GlobalSize(h) / 2)); GlobalUnlock(h); }
+    return s;
+}
 inline string U8(const wstring& s) {
     if (s.empty()) return {};
     int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr);

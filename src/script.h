@@ -61,7 +61,10 @@ inline const wchar_t* kPrelude = LR"JS(
       pane: pane(0), other: pane(1),
       button: function (o) { native('reg.button', id, o.label || '', o.icon || '', o.tip || '', reg(o.run), reg(o.ctrl), line(id), o.source || ''); },
       command: function (o) { native('reg.command', id, o.title, o.key || '', reg(o.run), o.group || '', line(id), o.source || ''); },
-      menu: function (o) { native('reg.menu', id, o.label, reg(o.when), reg(o.run), o.group || ''); },
+      menu: function (o) {  // a label that is worked out decides by itself whether the entry is offered
+        var named = typeof o.label === 'function';
+        native('reg.menu', id, named ? '' : o.label, reg(named ? function (items) { return (!o.when || o.when(items)) && String(o.label(items) || ''); } : o.when), reg(o.run), o.group || '');
+      },
       quick: function (o) { native('reg.quick', id, o.key, o.title || '', reg(o.run)); },
       search: function (o) {
         native('reg.search', id, o.hint || 'Search in {folder}', reg(o.run), reg(o.menu));
@@ -91,7 +94,7 @@ inline const wchar_t* kPrelude = LR"JS(
         }));
         function put(it, t) { var n = null; if (t && typeof t === 'object') { n = t.sort; t = t.text; } else if (typeof t === 'number') n = t; native('cell', c, it.path, it.key, t === undefined || t === null ? '' : String(t), n); }
       },
-      run: function (args, o) { o = o || {}; return later('run', [].concat(args).map(String), o.cwd || '', o.title || '', o.show || 'console'); },
+      run: function (args, o) { o = o || {}; return later('run', [].concat(args).map(String), o.cwd || '', o.title || '', o.show || 'console', reg(o.heard)); },
       open: function (p, o) { native('open', p, o || {}); },
       panel: function (o) {
         var no, p = {

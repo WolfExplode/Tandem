@@ -788,7 +788,7 @@ void DecorateByName(HMENU m) {
         if (!GetMenuItemInfoW(m, i, TRUE, &mi) || (mi.fType & MFT_SEPARATOR) || mi.hbmpItem) continue;
         wstring s = text;
         s = s.substr(0, s.find(L'\t'));
-        wchar_t g = s.rfind(L"Add ", 0) == 0 ? 0xF168 : s.rfind(L"Move ", 0) == 0 ? 0xE8DE : s.rfind(L"Edit ", 0) == 0 ? 0xE70F : 0;
+        wchar_t g = s.rfind(L"Add ", 0) == 0 ? 0xF168 : s.rfind(L"Move ", 0) == 0 ? 0xE8DE : s.rfind(L"Edit ", 0) == 0 ? 0xE70F : s.rfind(L"Run: ", 0) == 0 ? 0xE768 : 0;
         if (auto it = icon.find(s); it != icon.end()) g = it->second;
         HBITMAP own = MenuPicture(s);
         if (!own && (s == L"Copy full path" || s == L"Copy name")) own = MenuPicture(L"Copy as text");  // what sets of icons call it
@@ -1479,7 +1479,7 @@ bool HandleKey(const MSG& m) {
 wstring TreePath(HTREEITEM i) {
     wstring r;
     for (; i; i = TreeView_GetParent(tree, i)) {
-        wchar_t b[512];
+        wchar_t b[512]{};
         TVITEMW x{ TVIF_TEXT | TVIF_PARAM, i };
         x.pszText = b;
         x.cchTextMax = 512;
@@ -1576,7 +1576,7 @@ void MakeFonts() {
 
 // ---------- main window ----------
 // Ends the program at once. Waiting for the main loop to see a quit message isn't enough: a menu or dialog further in can take it, and the program would stay on without a window.
-void Leave() {
+[[noreturn]] void Leave() {
     RemoveTray();
     if (js && !js->busy()) js->Stop();
     OleFlushClipboard();
@@ -1658,7 +1658,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONUP: {
         KillTimer(h, 6);
         crumbDrag = -1;
-        bool ctrl = w & MK_CONTROL, moved = !dragSplit && (StripUp(ctrl) | BarUp(q, ctrl));  // before letting go of the mouse, which cancels a drag
+        bool ctrl = w & MK_CONTROL, moved = !dragSplit && (StripUp(ctrl) | BarUp(ctrl));  // before letting go of the mouse, which cancels a drag
         if (GetCapture() == h) ReleaseCapture();
         if (dragSplit) { dragSplit = 0; return 0; }
         if (moved) { holdZone = -1; InvalidateRect(h, nullptr, FALSE); return 0; }
@@ -1759,7 +1759,6 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         RevokeDragDrop(h);
         DestroyWindow(h);
         Leave();
-        return 0;
     }
     case WM_DESTROY: PostQuitMessage(0); return 0;
     }
@@ -1824,7 +1823,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     detailW = std::clamp(s[L"sideWidth"].i(280), 180, 1200); dockH = std::clamp(s[L"bottomHeight"].i(s[L"consoleHeight"].i(240)), DOCK_MIN, 2000);
     LoadHistory(s[L"recent"].list());
     for (auto& x : s[L"used"].o) usedValues[x.first] = x.second.list();
-    if (s[L"addonsOff"].t == J::Arr) offJ = s[L"addonsOff"]; else { offJ = ToJ({ L"example-bookmarks", L"example-tool-buttons" }); if (testMode) for (auto& n : AddonNames()) if (n.rfind(L"my-", 0) == 0) offJ.push(n); }  // tests leave personal addons out
+    if (s[L"addonsOff"].t == J::Arr) offJ = s[L"addonsOff"]; else if (testMode) for (auto& n : AddonNames()) if (n.rfind(L"my-", 0) == 0) offJ.push(n);  // tests leave personal addons out
 
     WNDCLASSEXW wc{ sizeof wc, CS_DBLCLKS, MainProc, 0, 0, inst, LoadIconW(inst, MAKEINTRESOURCEW(1)), LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"TandemMain", LoadIconW(inst, MAKEINTRESOURCEW(1)) };
     wc.style = 0;

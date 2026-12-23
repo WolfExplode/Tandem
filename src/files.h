@@ -46,6 +46,13 @@ inline bool ListFolder(const wstring& path, bool hidden, vector<Entry>& out, DWO
     FindClose(h);
     return err == ERROR_NO_MORE_FILES;
 }
+// One file or folder that is known by its path, as ListFolder would give it.
+inline bool EntryAt(const wstring& path, Entry& e) {
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!GetFileAttributesExW(LongPath(path).c_str(), GetFileExInfoStandard, &d)) return false;
+    e.name = Leaf(path); e.attr = d.dwFileAttributes; e.mt = d.ftLastWriteTime; e.ct = d.ftCreationTime; e.size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
+    return true;
+}
 inline const wchar_t* const kGroups[] = { L"Future", L"Today", L"Yesterday", L"Earlier this week", L"Last week", L"Earlier this month", L"Last month", L"Earlier this year", L"Last year", L"Older" };
 // Day number in local time, so groups change at local midnight.
 inline int LocalDay(const FILETIME& f, SYSTEMTIME& l) {
@@ -267,6 +274,7 @@ struct Run {
     bool posted = false;
     std::atomic<ULONGLONG> heard{ 0 };
     wstring log;            // the output of a hidden one
+    std::function<bool(const wstring&)> listen;  // gets the text as it comes, until it returns true
     size_t line = 0;        // start of the last line in log
     std::unique_ptr<Term> term;
     bool done = false, stopped = false, quiet = false;  // quiet: the console opens once there is something to read

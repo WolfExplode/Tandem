@@ -48,18 +48,18 @@ const D = F + '\\Menus', BIN = 'shell:RecycleBinFolder';
   });
   await step('editing addons', async () => {
     const was = app.settings.get('bars'), py = D + '\\in\\deep\\my tool.py'; app.writeText(py, '#'); app.settings.set('editor', 'C:\\Ed\\notepad++.exe {file}');
-    app.button({ label: 'Mine', source: py, run: () => {} }); app.command({ title: 'Breaks', run: async () => { throw new Error('(duplicate.js:2:1)'); } });
+    app.button({ label: 'Mine', source: py, run: () => {} }); app.command({ title: 'Breaks', run: async () => { throw new Error('(file-tools.js:16:1)'); } });
     app.settings.set('bars', [{ name: 'Mine', items: [{ type: 'command', id: 'Duplicate' }, { type: 'command', id: 'Folders only' }, { type: 'button', id: 'Mine' }, { type: 'run', name: 'Py', command: 'python "' + py + '" {files}' }] }]); await settle();
     const at = (i) => mid(app.test('where').buttons.filter(b => b.item === i)[0].r), said = (i, want) => { right(at(i), want); return state().toast; };
-    const m = right(at(0)); ok('an addon button can be edited', m[0] === 'Run' && m[1] === 'Edit "duplicate"' && !m.some(x => /Reload addons|addons folder/.test(x)), m);
-    const plain = said(0, 'Edit "duplicate"'); ok('a command with {file}', /^Editor: C:\\Ed\\notepad\+\+\.exe .*duplicate\.js"? ?$/.test(plain), plain);
-    app.settings.set('editor', 'C:\\Ed\\notepad++.exe'); const n = said(0, 'Edit "duplicate"'); ok('at its line', /notepad\+\+\.exe -n2 .*duplicate\.js/.test(n), n);
-    app.settings.set('editor', 'C:\\Ed\\Code.exe'); const c = said(0, 'Edit "duplicate"'); ok('at its line in VS Code', /Code\.exe -g .*duplicate\.js:2/.test(c), c);
-    app.settings.set('editor', 'C:\\Ed\\vim.exe +{line} {file}'); const v = said(0, 'Edit "duplicate"'); ok('with {line}', /vim\.exe \+2 .*duplicate\.js/.test(v), v);
+    const m = right(at(0)); ok('an addon button can be edited', m[0] === 'Run' && m[1] === 'Edit "file-tools"' && !m.some(x => /Reload addons|addons folder/.test(x)), m);
+    const plain = said(0, 'Edit "file-tools"'); ok('a command with {file}', /^Editor: C:\\Ed\\notepad\+\+\.exe .*file-tools\.js"? ?$/.test(plain), plain);
+    app.settings.set('editor', 'C:\\Ed\\notepad++.exe'); const n = said(0, 'Edit "file-tools"'); ok('at its line', /notepad\+\+\.exe -n16 .*file-tools\.js/.test(n), n);
+    app.settings.set('editor', 'C:\\Ed\\Code.exe'); const c = said(0, 'Edit "file-tools"'); ok('at its line in VS Code', /Code\.exe -g .*file-tools\.js:16/.test(c), c);
+    app.settings.set('editor', 'C:\\Ed\\vim.exe +{line} {file}'); const v = said(0, 'Edit "file-tools"'); ok('with {line}', /vim\.exe \+16 .*file-tools\.js/.test(v), v);
     const h = said(1, 'Edit "select-more"'); ok('at the call of a helper, not inside it', /vim\.exe \+12 .*select-more\.js/.test(h), h);
     [2, 3].forEach(i => { const s = said(i, 'Edit the script it runs'); ok('the script behind button ' + i, s.includes(py), s); });
     const list = right(['popup', 'tools'], 'Edit an addon > git'), g = state().toast; ok('any addon from the Tools menu', list.includes('Edit an addon > git') && /git\.js/.test(g), g);
-    app.test('command', 'Breaks'); await app.sleep(50); snap(); has('an addon problem', right(['tip', 'Addon problem'], 'Edit the addon'), 'Edit the addon'); const e = state().toast; ok('opens where it failed', /vim\.exe \+2 .*duplicate\.js/.test(e), e);
+    app.test('command', 'Breaks'); await app.sleep(50); snap(); has('an addon problem', right(['tip', 'Addon problem'], 'Edit the addon'), 'Edit the addon'); const e = state().toast; ok('opens where it failed', /vim\.exe \+16 .*file-tools\.js/.test(e), e);
     app.settings.set('editor', ''); app.settings.set('bars', was || null); await settle();
   });
   await step('the list', async () => {

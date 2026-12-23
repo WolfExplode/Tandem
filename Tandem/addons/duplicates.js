@@ -24,7 +24,7 @@ app.command({
           p.status('Reading folders…');
           sets = [];
           try {
-            const files = await app.find({ dirs: v.dir, names: v.names, skip: v.skip, deep: v.deep, minSize: (v.min || 0) * 1024 });
+            const files = await app.find({ dirs: v.dir, names: v.names, skip: v.skip, deep: v.deep, minSize: (v.min || 0) * 1024, limit: 1e9 });
             const group = (list, key) => { const m = new Map(); list.forEach(f => { const k = key(f); m.has(k) ? m.get(k).push(f) : m.set(k, [f]); }); return [...m.values()].filter(g => g.length > 1); };
             const name = f => f.name.toLowerCase();
             if (v.by === 'Name') sets = group(files, name);

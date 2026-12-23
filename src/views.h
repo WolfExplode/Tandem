@@ -68,7 +68,7 @@ void PaintPictures(PanelView& v, HDC d, RECT r) {
         if (Thumb* t = GetThumb(v.pics[i].second, e, px)) DrawBmp(d, *t, i * w + (w - t->w) / 2, S(34) + (px - t->h) / 2);
     }
 }
-void PaintView(ToolPanel& tp, PanelView& v, HDC d, RECT r) {
+void PaintView(PanelView& v, HDC d, RECT r) {
     bool focus = GetFocus() == v.h;
     Fill(d, r, v.code ? C::field : C::bg);
     if (!v.pics.empty()) { PaintPictures(v, d, r); return; }
@@ -203,7 +203,7 @@ LRESULT CALLBACK ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_PRINTCLIENT: case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = m == WM_PAINT ? BeginPaint(h, &ps) : (HDC)w;
-        Buffered(h, dc, [&](HDC d, RECT r) { PaintView(tp, v, d, r); });
+        Buffered(h, dc, [&](HDC d, RECT r) { PaintView(v, d, r); });
         if (m == WM_PAINT) EndPaint(h, &ps);
         return 0;
     }
@@ -298,7 +298,7 @@ LRESULT CALLBACK ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 // { rows: [{ id, text, side, sideColor, icon, color, tags, cells: [text or [text, color]], tick, head, bold, faint, kind, a, b, mark: [from, to], copy }], pick: [ids], top, empty, pictures: [[label, path]], more }
-void FillView(ToolPanel& tp, PanelView& v, const J& o) {
+void FillView(PanelView& v, const J& o) {
     if (o[L"empty"].t == J::Str) v.empty = o[L"empty"].s;
     if (o[L"more"].t != J::Null) v.more = o[L"more"].b();
     v.pics.clear();

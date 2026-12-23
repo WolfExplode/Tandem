@@ -12,7 +12,7 @@ const open = () => app.panel({
     if (!Object.keys(o).length) return p.status('Nothing to change');
     const sel = app.pane.selected;
     let list = sel.map(i => i.path), done = 0;
-    if (v.deep) for (const d of sel.filter(i => i.isDir)) list = list.concat((await app.find({ dirs: d.path, kind: 'both', hidden: true })).map(f => f.path));
+    if (v.deep) for (const d of sel.filter(i => i.isDir)) list = list.concat((await app.find({ dirs: d.path, kind: 'both', hidden: true, limit: 1e9 })).map(f => f.path));
     if (list.length > 100 && !app.confirm('Change ' + list.length + ' items? This can\'t be undone.')) return;
     const bad = [];
     list.forEach(f => { try { app.attributes(f, o); done++; } catch (e) { bad.push(f + ': ' + e.message); } });

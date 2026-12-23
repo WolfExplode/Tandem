@@ -4,17 +4,20 @@
 void PaintInfoNow() { HDC s = GetDC(nullptr), d = CreateCompatibleDC(s); RECT c; GetClientRect(I.h, &c); HBITMAP b = CreateCompatibleBitmap(s, std::max<int>(1, c.right), std::max<int>(1, c.bottom)); auto o = SelectObject(d, b); PaintInfo(d, c); SelectObject(d, o); DeleteObject(b); DeleteDC(d); ReleaseDC(nullptr, s); }
 J Fail(const wstring& s) { J j; j.set(L"__error", s); return j; }
 wstring JsLogPath() { return Join(dataDir, L"addon-log.txt"); }
-void AddonError(const wstring& e) {
-    Toast(L"Addon problem: " + e.substr(0, e.find(L'\n')));
-    toastAt = ErrorSpot(e);
+void LogLine(const string& s) {
     string old;
     ReadAll(JsLogPath(), old);
     if (old.size() > 200000) old.erase(0, 100000);
+    WriteAll(JsLogPath(), old + s + "\r\n");
+}
+void AddonError(const wstring& e) {
+    Toast(L"Addon problem: " + e.substr(0, e.find(L'\n')));
+    toastAt = ErrorSpot(e);
     SYSTEMTIME s;
     GetLocalTime(&s);
     char b[40];
     sprintf_s(b, "%02d:%02d:%02d  ", s.wHour, s.wMinute, s.wSecond);
-    WriteAll(JsLogPath(), old + b + U8(e) + "\r\n");
+    LogLine(b + U8(e));
 }
 bool Snapshot(const wstring& file);
 bool SavePng(HBITMAP b, const wstring& file);
@@ -60,6 +63,21 @@ bool SendPipe(wstring name, const string& text) {
         }
     });
     return true;
+}
+// Where app.listFile puts its files. A program may still be reading one after Tandem has closed, so they are cleared away a day later.
+wstring ListDir() {
+    wchar_t t[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, t);
+    wstring dir = Join(t, L"tandem-lists");
+    CreateDirectoryW(dir.c_str(), nullptr);
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    auto ticks = [](const FILETIME& f) { return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime; };
+    vector<Entry> v;
+    DWORD err = 0;
+    ListFolder(dir, true, v, err);
+    for (auto& e : v) if (!e.isDir() && ticks(e.mt) + 864000000000ull < ticks(now)) DeleteFileW(Join(dir, e.name).c_str());
+    return dir;
 }
 J Host(const wstring& op, const J& a) {
     auto S0 = [&](int i) { return a.at(i).str(); };
@@ -120,10 +138,9 @@ J Host(const wstring& op, const J& a) {
             size_t at = 0;
             for (auto& f : a.at(2).list()) {
                 wstring g = a.at(3).at(at++).str();
-                WIN32_FILE_ATTRIBUTE_DATA d;
-                if (!GetFileAttributesExW(LongPath(f).c_str(), GetFileExInfoStandard, &d)) continue;
                 Entry e;
-                e.name = Leaf(f); e.dir = Parent(f); e.attr = d.dwFileAttributes; e.mt = d.ftLastWriteTime; e.ct = d.ftCreationTime; e.size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
+                if (!EntryAt(f, e)) continue;
+                e.dir = Parent(f);
                 if (!a.at(3).a.empty()) { if (groups.empty() || groups.back() != g) groups.push_back(g); e.group = (int)groups.size() - 1; }
                 v.push_back(std::move(e));
             }
@@ -202,6 +219,7 @@ J Host(const wstring& op, const J& a) {
             v.set(L"code", (double)r->code).set(L"stopped", J(r->stopped)).set(L"output", r->term ? r->term->all() : r->log);
             cbk(cb, v);
         });
+        if (int hear = a.at(5).i(); r && hear) r->listen = [hear](const wstring& t) { return !js || js->Call(hear, J::Array().push(t)).b(); };
         if (!r) PostUI([=] { cbk(cb, J(), err); });
         else if (r->done) PostUI([=] { J v; cbk(cb, v.set(L"code", 0)); });
     } else if (op == L"open") {
@@ -209,12 +227,13 @@ J Host(const wstring& op, const J& a) {
         if (verb.empty() && args.empty()) {  // folders open here
             if (wstring d = ShellName(S0(0)) || IsDir(S0(0)) ? S0(0) : LinkedFolder(S0(0)); !d.empty()) { NewTab(A(), d); return J(); }
         }
+        if (testMode && S0(0).rfind(L"http", 0) == 0) { Toast(L"Web page: " + S0(0)); return J(); }
         if (verb.empty() && args.empty() && OpenInConsole(S0(0), {}, dir.empty() ? Parent(S0(0)) : dir)) return J();
         if (!OpenOutside(verb.c_str(), S0(0), args, dir)) return Fail(L"Couldn't open " + S0(0));
     }
     else if (op == L"toast") Toast(S0(0));
     else if (op == L"error") AddonError(S0(0));
-    else if (op == L"log") { string old; ReadAll(JsLogPath(), old); WriteAll(JsLogPath(), old + U8(S0(0) + L": " + S0(1)) + "\r\n"); }
+    else if (op == L"log") LogLine(U8(S0(0) + L": " + S0(1)));
     else if (op == L"ask") { wstring s = S0(1); if (testMode) return testAnswer.empty() ? s : std::exchange(testAnswer, L""); return Ask(S0(0), s) ? J(s) : J(); }
     else if (op == L"confirm") return testMode || MessageBoxW(wnd, S0(0).c_str(), L"Tandem", MB_OKCANCEL | MB_ICONQUESTION) == IDOK;
     else if (op == L"act") Do(S0(0));
@@ -223,15 +242,12 @@ J Host(const wstring& op, const J& a) {
     else if (op == L"usualbars") return DefaultBars();
     else if (op == L"clip.get") {
         wstring s;
-        if (OpenClipboard(wnd)) { if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* q = (const wchar_t*)GlobalLock(h)) { s.assign(q, wcsnlen(q, GlobalSize(h) / 2)); GlobalUnlock(h); } CloseClipboard(); }
+        if (OpenClipboard(wnd)) { s = ClipText(); CloseClipboard(); }
         return s;
-    } else if (op == L"clip.set") {
-        wstring s = S0(0);
-        if (OpenClipboard(wnd)) { EmptyClipboard(); HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (s.size() + 1) * 2); memcpy(GlobalLock(h), s.c_str(), (s.size() + 1) * 2); GlobalUnlock(h); SetClipboardData(CF_UNICODETEXT, h); CloseClipboard(); }
-    } else if (op == L"listfile") {
-        wchar_t d[MAX_PATH], f[MAX_PATH];
-        GetTempPathW(MAX_PATH, d);
-        if (!GetTempFileNameW(d, L"tdm", 0, f)) return Fail(L"Couldn't create a temporary file");
+    } else if (op == L"clip.set") SetClip(S0(0));
+    else if (op == L"listfile") {
+        wchar_t f[MAX_PATH];
+        if (!GetTempFileNameW(ListDir().c_str(), L"tdm", 0, f)) return Fail(L"Couldn't create a temporary file");
         string s;
         for (auto& x : a.at(0).list()) s += U8(x) + "\r\n";
         if (!WriteAll(f, s)) return Fail(L"Couldn't write " + wstring(f));
@@ -520,7 +536,7 @@ J Host(const wstring& op, const J& a) {
         Tab& t = A().t();
         J it = J::Array();
         for (int v : t.vis) if (t.items[v].sel) it.push(ItemJ(t, t.items[v]));
-        for (auto& x : vector<MenuItem>(menus)) if (x.label == S0(0) && (!x.when || js->Call(x.when, J::Array().push(it)).b())) { js->Call(x.cb, J::Array().push(it)); return true; }
+        for (auto& x : vector<MenuItem>(menus)) if (Offered(x, it) == S0(0)) { js->Call(x.cb, J::Array().push(it)); return true; }
         return false;
     } else if (testMode && op == L"test.fill") { if (!front) return false; for (auto& x : a.at(0).o) PanelSet(*front, x.first, x.second); if (js && front->change) js->Call(front->change, J::Array().push(PanelValues(*front))); }
     else if (testMode && op == L"test.view") {  // (key) reads a view; (key, "pick" or "tick" or "open" or "menu" or "more", rows, on) acts on it as the mouse would
@@ -544,7 +560,7 @@ J Host(const wstring& op, const J& a) {
         J all = J::Array(), on = J::Array();
         Tab& t = A().t();
         for (int v : t.vis) if (t.items[v].sel) all.push(ItemJ(t, t.items[v]));
-        for (auto& m : vector<MenuItem>(menus)) if (!m.when || js->Call(m.when, J::Array().push(all)).b()) { on.push(m.label); if (m.label == S0(0)) js->Call(m.cb, J::Array().push(all)); }
+        for (auto& m : vector<MenuItem>(menus)) if (wstring name = Offered(m, all); !name.empty()) { on.push(name); if (name == S0(0)) js->Call(m.cb, J::Array().push(all)); }
         return on;
     }
     else if (testMode && op == L"test.pick") { if (a.at(0).t == J::Str) testPickName = S0(0); else testPick = a.at(0).i(); }

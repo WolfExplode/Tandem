@@ -70,6 +70,10 @@ const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pa
     app.test('fill', { mode: 'Mirror: also remove extras' }); app.test('press', 1); await until(() => !has(r + '\\extra.txt')); await until(() => /^Done/.test(state().status));
     ok('mirror removes extras only', !has(r + '\\extra.txt') && has(r + '\\same.txt') && has(l + '\\new.txt'), state().status);
     app.test('press', 0); await until(() => /^0 to copy/.test(state().status)); ok('then they match', /already match/.test(state().text), state().text);
+    const shut = (how) => app.exec(['icacls', l + '\\dir'].concat(how));
+    await shut(['/deny', '*S-1-1-0:(RD)']);
+    app.test('press', 1); await until(() => /couldn't be read/.test(state().status)); ok('mirror stops at a folder it can\'t read', /^1 folder couldn't be read/.test(state().status) && has(r + '\\dir\\deep\\x.txt'), state().status);
+    await shut(['/remove:d', '*S-1-1-0']);
     app.writeText(r + '\\back.txt', 'b'); app.test('fill', { mode: 'Both ways, newest wins' }); app.test('press', 1); ok('both ways', await until(() => read(l + '\\back.txt') === 'b'), state().status); await until(() => /^Done/.test(state().status));
     app.test('fill', { to: l + '\\dir' }); app.test('press', 1); await app.sleep(150); ok('refuses a folder inside itself', /inside the other/.test(state().status), state().status);
   });

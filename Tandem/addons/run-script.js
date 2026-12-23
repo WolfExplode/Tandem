@@ -3,7 +3,7 @@ const RUN = {
   '.py': ['python'], '.pyw': ['python'], '.js': ['node'], '.mjs': ['node'], '.rb': ['ruby'], '.pl': ['perl'], '.sh': ['bash'],
   '.ps1': ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File'], '.bat': [], '.cmd': [], '.exe': []
 };
-const one = (items) => items.length === 1 && !items[0].isDir && RUN[items[0].ext];
+const one = (items) => items.length === 1 && !items[0].isDir && !!RUN[items[0].ext];
 const run = (item, args) => app.run([...RUN[item.ext], item.path, ...args], { title: item.name, cwd: item.path.replace(/\\[^\\]*$/, '\\') });
 app.menu({ label: 'Run in console', group: 'Run', when: one, run: ([item]) => run(item, []) });
 // The arguments are split at spaces; "quotes" keep words together.

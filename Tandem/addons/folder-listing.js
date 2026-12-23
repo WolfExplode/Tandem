@@ -1,7 +1,7 @@
 // Saves or copies a list of what is in a folder.
 const quote = (s) => '"' + String(s).replace(/"/g, '""') + '"';
 async function lines(v) {
-  const all = await app.find({ dirs: v.dir, kind: v.kind.toLowerCase(), deep: v.deep, names: v.names });
+  const all = await app.find({ dirs: v.dir, kind: v.kind.toLowerCase(), deep: v.deep, names: v.names, limit: 1e9 });
   all.sort((a, b) => a.rel.toLowerCase() < b.rel.toLowerCase() ? -1 : 1);
   const date = (f) => { const d = new Date(f.modified), z = (n) => ('0' + n).slice(-2); return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); };
   const name = (f) => v.full ? f.path : f.rel;

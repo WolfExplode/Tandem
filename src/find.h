@@ -586,10 +586,8 @@ inline J FindFiles(const J& o, const Stop& stop, const std::unordered_map<wstrin
             if ((!roots.empty() && in == roots.end()) || (in != roots.end() && !deep && !SameText(Parent(p), *in)) || !seen.insert(Lower(p)).second) continue;
             bool out = skip.test(Leaf(p), p) == 2;
             for (wstring up = Parent(p); !out && !skip.v.empty() && up.size() > (in == roots.end() ? 3 : in->size()); up = Parent(up)) out = skip.test(Leaf(up), up) > 0;
-            WIN32_FILE_ATTRIBUTE_DATA d;
-            if (out || !GetFileAttributesExW(LongPath(p).c_str(), GetFileExInfoStandard, &d) || (!hid && (d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN))) continue;
             Entry e;
-            e.name = Leaf(p); e.attr = d.dwFileAttributes; e.mt = d.ftLastWriteTime; e.ct = d.ftCreationTime; e.size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
+            if (out || !EntryAt(p, e) || (!hid && (e.attr & FILE_ATTRIBUTE_HIDDEN))) continue;
             give(first, std::move(e), p, in == roots.end() ? 0 : cut(*in), count++);
         }
     } else {
@@ -609,7 +607,7 @@ inline J FindFiles(const J& o, const Stop& stop, const std::unordered_map<wstrin
                 { std::lock_guard l(rm); if (!read.insert(Lower(d.path)).second) return; }  // one folder inside another
                 vector<Entry> v;
                 DWORD err = 0;
-                ListFolder(d.path, hid, v, err);
+                if (!ListFolder(d.path, hid, v, err)) unread++;
                 for (auto& e : v) {
                     if (*stop) break;
                     if (!e.isDir()) files++;
@@ -674,11 +672,8 @@ inline J FindFiles(const J& o, const Stop& stop, const std::unordered_map<wstrin
                     wstring p = Join(e.dir, e.name), up = Parent(p);
                     if (read.count(Lower(up)) || !seen.insert(Lower(p)).second) continue;
                     auto in = std::find_if(roots.begin(), roots.end(), [&](const wstring& r) { return !SameText(p, r) && Under(p, r) && enters(up, r); });
-                    WIN32_FILE_ATTRIBUTE_DATA d;
-                    if (in == roots.end() || skip.test(e.name, p) == 2 || !GetFileAttributesExW(LongPath(p).c_str(), GetFileExInfoStandard, &d) || (!hid && Unseen(d.dwFileAttributes, e.name))) continue;
                     Entry x;
-                    x.name = e.name; x.attr = d.dwFileAttributes; x.mt = d.ftLastWriteTime; x.ct = d.ftCreationTime;
-                    if (!x.isDir()) x.size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
+                    if (in == roots.end() || skip.test(e.name, p) == 2 || !EntryAt(p, x) || (!hid && Unseen(x.attr, x.name))) continue;
                     give(first, std::move(x), p, cut(*in), in - roots.begin());
                 }
             }
