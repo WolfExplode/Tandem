@@ -12,4 +12,4 @@ if ($LASTEXITCODE) { exit 1 }
 $exe = "$PSScriptRoot\Tandem\Tandem.exe"
 Remove-Item "$PSScriptRoot\Tandem\Tandem.old*.exe" -ErrorAction SilentlyContinue
 try { Copy-Item "$Work\out\Release\Tandem.exe" $exe -Force -ErrorAction Stop }
-catch { Rename-Item $exe "Tandem.old$(Get-Random).exe"; Copy-Item "$Work\out\Release\Tandem.exe" $exe; Write-Output 'Tandem is running: restart it to get the new version.' }
+catch { Rename-Item $exe "Tandem.old$(Get-Random).exe"; Copy-Item "$Work\out\Release\Tandem.exe" $exe; Write-Output 'Tandem is running: its Update button starts the new version.' }

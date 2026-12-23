@@ -21,3 +21,13 @@ app.on('moved', (pairs) => {
   if (any) save();
 });
 app.command({ title: 'Show labeled files', group: 'Find', run: () => app.pane.show('Labeled files', Object.keys(all).map(k => all[k].path).filter(p => app.exists(p) && !/\\\$recycle\.bin\\/i.test(p))) });
+// Colors by name, such as "*.psd = Purple". A label on the file itself wins.
+const RULES = app.store.get('rules', '');
+const parse = (text) => text.split('\n').map(x => x.split('=')).filter(x => x.length === 2).map(([p, c]) => ({ pattern: p.trim(), color: COLORS[Object.keys(COLORS).filter(k => k.toLowerCase() === c.trim().toLowerCase())[0]] }));
+parse(RULES).filter(r => r.color && r.pattern).forEach(r => app.markRule(r.pattern, { color: r.color }));
+app.command({ title: 'Color files by name', group: 'Details and labels', run: () => app.panel({
+  title: 'Color files by name',
+  fields: [{ key: 'rules', label: 'One per line', type: 'area', value: RULES || '*.psd;*.kra = Purple\n*.tmp = Orange' }],
+  change: (v, p) => { const r = parse(v.rules), bad = r.filter(x => !x.color).length; p.status(bad ? bad + ' use a color that isn\'t known' : r.length + ' rules'); p.preview(['Colors: ' + Object.keys(COLORS).join(', '), '* and ? are wildcards. Separate several patterns with ;']); },
+  buttons: [{ label: 'Apply', run: (v, p) => { app.store.set('rules', v.rules); p.close(); app.act('reload'); } }]
+}) });

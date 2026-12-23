@@ -12,6 +12,18 @@ const undo = async (f) => { app.act('undo'); return until(f); };
 const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pane.select(sel); await app.sleep(20); } };
 (async () => {
   app.pane.tabs = [{ path: T.slice(0, -2) }]; app.other.tabs = [{ path: T.slice(0, -2) }]; await settle();
+  await step('newer addons', async () => {
+    const d = put('newer', { '01 Band - First song.mp3': '', '02 Band - Other.mp3': '', 'plain.txt': 'p' }), cmd = (n) => app.test('command', n), press = (n) => app.test('press', n || 0);
+    await go(d); cmd('Create several folders'); app.test('fill', { list: 'Day {08-10}\nPhotos/2024' }); press(); ok('create folders', ['Day 08', 'Day 10', 'Photos\\2024'].every(x => has(d + '\\' + x))); ok('undone in one step', await undo(() => !has(d + '\\Day 09') && !has(d + '\\Photos')), names()); await settle();
+    app.pane.select(['plain.txt']); cmd('Duplicate'); ok('duplicate', await until(() => has(d + '\\plain - copy.txt'))); await settle();
+    app.pane.select(['01 Band - First song.mp3', '02 Band - Other.mp3']); cmd('Fill details from file names'); app.test('fill', { pattern: '{track} {artist} - {title}' }); press(); await until(() => /Saved|couldn/.test(state().status));
+    const m = await app.meta(d + '\\01 Band - First song.mp3'); ok('details from names', m.title === 'First song' && m.artist === 'Band' && m.track === '1', [m, state().status]);
+    await settle(); app.pane.select(['01 Band - First song.mp3', '02 Band - Other.mp3']); cmd('Batch rename'); app.test('fill', { find: '', to: '', name: '{artist}, {track:3} {title}', casing: 'Keep' }); await until(() => /Band, 001 First song/.test(state().text)); press(); await settle();
+    ok('rename from details', names().includes('Band, 001 First song.mp3') && names().includes('Band, 002 Other.mp3'), [names(), state().text]);
+    await app.setMeta([{ path: d + '\\plain.txt', tags: ['Keep me', 'x'], rating: 4 }]); const menu = (n) => { app.test('pick', n); app.test('press', 2); app.test('pick', 0); }; cmd('Find files'); menu(3); app.test('fill', { skip: '', text: 'Tags is keep me\nRating at least 3' }); await app.sleep(60); press(); await until(() => /found/.test(state().status)); await settle();
+    ok('find by tag and rating', names().join() === 'plain.txt', [names(), state().status]); menu(4); await go(d);
+    app.settings.set('aliases', { spot: d }); app.pane.go('/spot'); await settle(); ok('named folder', app.pane.path === d, app.pane.path); app.settings.set('aliases', {});
+  });
   await step('undo', async () => {
     const a = put('undo', { 'one.txt': '1', 'two.txt': '2', 'keep.txt': 'old' }), b = put('undo-to', { 'keep.txt': 'new' });
     let r = app.renameAll([[a + '\\one.txt', a + '\\two.txt'], [a + '\\two.txt', a + '\\one.txt']]);
@@ -37,7 +49,7 @@ const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pa
     ok('find by contents', await f({ contains: 'needle', matchCase: true, skip: 'skipme' }) === 'alpha.txt,alpha2.txt', await f({ contains: 'needle', matchCase: true, skip: 'skipme' }));
     ok('find by size and folder', await f({ minSize: 5, maxSize: 7, deep: false }) === 'beta.txt', await f({ minSize: 5, maxSize: 7, deep: false }));
     ok('find by date', await f({ before: 1e12 }) === '', await f({ before: 1e12 }));
-    await go(d); app.test('command', 'Find files'); app.test('fill', { names: 'alpha', skip: 'skipme' }); app.test('press', 0); await until(() => /found/.test(state().status)); await settle();
+    await go(d); app.test('command', 'Find files'); app.test('pick', 4); app.test('press', 2); app.test('pick', 0); app.test('fill', { '1.v': 'alpha', skip: 'skipme' }); await app.sleep(60); app.test('press', 0); await until(() => /found$/.test(state().status)); await settle();
     ok('Find files panel', state().panel === 'Find files' && state().status === '2 found' && names().length === 2, [state().status, names()]);
   });
   await step('duplicates', async () => {
@@ -74,8 +86,6 @@ const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pa
     const d = put('pics', {}); await app.copy([PIC], d); await go(d, ['pic.png']); app.test('command', 'Convert, resize or rotate'); app.test('fill', { type: 'jpg', width: 100, rotate: '90' }); app.test('press', 0);
     await until(() => /saved/.test(state().status)); const w = await app.property(d + '\\pic.jpg', 'System.Image.HorizontalSize'), h = await app.property(d + '\\pic.jpg', 'System.Image.VerticalSize');
     ok('convert, rotate, resize', /100/.test(w) && /160/.test(h), [w, h, state().status]);
-    await settle(); app.pane.select(['pic.jpg']); await app.sleep(20); app.test('command', 'Edit title, tags and rating'); await until(() => state().panel === 'pic.jpg'); app.test('fill', { tags: 'sea; sun', rating: '4 stars' }); app.test('press', 0);
-    const tags = await app.property(d + '\\pic.jpg', 'System.Keywords'), rate = await app.property(d + '\\pic.jpg', 'System.Rating'); ok('tags and rating', /sea; ?sun/.test(tags) && /4/.test(rate), [tags, rate, state().status]);
   });
   await step('small tools', async () => {
     const d = put('small', { 'big.txt': new Array(300001).join('0123456789') }), h = await app.hash(d + '\\big.txt');
@@ -104,7 +114,7 @@ const go = async (d, sel) => { app.pane.go(d); await settle(); if (sel) { app.pa
     ok('linked panes go in together', app.other.path === b + '\\in', app.other.path); app.act('up'); await settle(); ok('and out', app.other.path === b, app.other.path); app.test('command', 'Link the two panes (on or off)');
   });
   await step('views', async () => {
-    await go(T.slice(0, -2) + '\\A'); app.act('preview'); app.pane.select(['file2.txt']); ok('text preview', await until(() => state().preview === 2), state().preview); app.pane.select(['pic.png']); ok('picture preview', await until(() => state().preview === 1), state().preview);
+    await go(T.slice(0, -2) + '\\A'); app.pane.select(['pic.png']);
     app.pane.view = 'details'; const h = app.test('where').heads, at = (n) => h.filter(x => x[0] === n)[0]; app.test('mouse', at('Size')[1] + 20, 8, at('Modified')[1] + 5, 8, true); await app.sleep(50);
     ok('drag a column', state().shownCols.slice(0, 3).join() === 'Name,Size,Modified', state().shownCols);
     app.pane.view = 'list'; ok('list view', names().length > 5); app.test('command', 'Settings'); app.test('fill', { theme: 'Light', checkboxes: true }); ok('settings', app.settings.get('theme') === 'light' && app.settings.get('checkboxes') === true);

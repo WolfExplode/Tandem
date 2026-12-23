@@ -14,7 +14,7 @@ inline const PropDef kProps[] = {
     { L"General", L"System.FileOwner", L"Owner", 130, false },
     { L"General", L"System.Comment", L"Comment", 160, false },
     { L"General", L"System.Keywords", L"Tags", 120, false },
-    { L"General", L"System.Rating", L"Rating", 70, false },
+    { L"General", L"System.Rating", L"Rating", 84, false },
     { L"Video", L"System.Media.Duration", L"Length", 70, true },
     { L"Video", L"System.Video.FrameWidth", L"Frame width", 80, true },
     { L"Video", L"System.Video.FrameHeight", L"Frame height", 80, true },
@@ -64,7 +64,8 @@ inline wstring HashFile(const wstring& path, LPCWSTR alg, const std::atomic<bool
     CloseHandle(f);
     return r;
 }
-inline Cell ReadProp(const wstring& path, const wchar_t* prop, const std::atomic<bool>& stop) {
+inline wstring (*g_extraProp)(const wstring& path, const wstring& prop) = nullptr;  // tags, ratings and comments Windows doesn't see (meta.h)
+inline Cell ReadStored(const wstring& path, const wchar_t* prop, const std::atomic<bool>& stop) {
     Cell c;
     c.ready = true;
     if (*prop == L'#') { if (!IsDir(path)) c.text = HashFile(path, prop[1] == L'M' ? BCRYPT_MD5_ALGORITHM : BCRYPT_SHA256_ALGORITHM, stop); return c; }
@@ -79,6 +80,14 @@ inline Cell ReadProp(const wstring& path, const wchar_t* prop, const std::atomic
     if (v.vt == VT_FILETIME) { c.num = (double)((uint64_t)v.filetime.dwHighDateTime << 32 | v.filetime.dwLowDateTime); c.has = true; }
     else if (v.vt != VT_LPWSTR && !(v.vt & VT_VECTOR)) c.has = SUCCEEDED(PropVariantToDouble(v, &c.num));
     PropVariantClear(&v);
+    return c;
+}
+inline Cell ReadProp(const wstring& path, const wchar_t* prop, const std::atomic<bool>& stop) {
+    Cell c = ReadStored(path, prop, stop);
+    bool rating = !wcscmp(prop, L"System.Rating");
+    if (g_extraProp && c.text.empty() && (rating || !wcscmp(prop, L"System.Keywords") || !wcscmp(prop, L"System.Comment"))) { c.text = g_extraProp(path, prop); c.has = false; if (rating) { c.num = _wtoi(c.text.c_str()); c.has = c.num > 0; } }
+    else if (rating && c.has) c.num = c.num < 1 ? 0 : c.num < 13 ? 1 : c.num < 38 ? 2 : c.num < 63 ? 3 : c.num < 88 ? 4 : 5;
+    if (rating) c.text = !c.has || c.num < 1 ? L"" : std::to_wstring((int)c.num) + (c.num == 1 ? L" star" : L" stars");
     return c;
 }
 
@@ -153,14 +162,15 @@ inline std::pair<int, wstring> GroupFor(const Entry& e, const Cell& c, int col, 
     return c.text.empty() ? std::pair<int, wstring>{ 2, L"No value" } : std::pair<int, wstring>{ 1, c.text };
 }
 // Sorts, and fills groups when groupBy >= 0. May read metadata, so run it off the UI thread.
-inline void Organize(vector<Entry>& v, const wstring& base, int sort, bool desc, int groupBy, vector<wstring>& groups, const std::atomic<bool>& stop) {
-    struct K { Cell s; int rank = 0; wstring label; };
+inline void Organize(vector<Entry>& v, const wstring& base, int sort, bool desc, int groupBy, vector<wstring>& groups, const std::atomic<bool>& stop, const vector<std::pair<int, bool>>& then = {}) {
+    struct K { Cell s; int rank = 0; wstring label; vector<Cell> more; };
     vector<K> k(v.size());
     FILETIME now;
     GetSystemTimeAsFileTime(&now);
     for (size_t i = 0; i < v.size() && !stop; i++) {
-        wstring full = Join(v[i].dir.empty() ? base : v[i].dir, v[i].name);
+        wstring full = At(base, v[i]);
         k[i].s = ValueFor(v[i], full, sort, stop);
+        for (auto& t : then) k[i].more.push_back(ValueFor(v[i], full, t.first, stop));
         if (groupBy >= 0) std::tie(k[i].rank, k[i].label) = GroupFor(v[i], groupBy == sort ? k[i].s : ValueFor(v[i], full, groupBy, stop), groupBy, now);
     }
     if (stop) return;
@@ -168,6 +178,12 @@ inline void Organize(vector<Entry>& v, const wstring& base, int sort, bool desc,
     bool gdesc = groupBy == sort && desc != dates;
     vector<int> ix(v.size());
     for (size_t i = 0; i < ix.size(); i++) ix[i] = (int)i;
+    auto order = [](const Cell& x, const Cell& y, bool down) {
+        bool ea = !x.has && x.text.empty(), eb = !y.has && y.text.empty();
+        if (ea != eb) return ea ? 1 : -1;  // blanks always go last
+        int c = x.has && y.has ? (x.num < y.num ? -1 : x.num > y.num) : StrCmpLogicalW(x.text.c_str(), y.text.c_str());
+        return down ? -c : c;
+    };
     std::sort(ix.begin(), ix.end(), [&](int a, int b) {
         if (groupBy >= 0) {
             int c = k[a].rank - k[b].rank;
@@ -175,11 +191,9 @@ inline void Organize(vector<Entry>& v, const wstring& base, int sort, bool desc,
             if (c) return gdesc ? c > 0 : c < 0;
         }
         if (v[a].isDir() != v[b].isDir()) return v[a].isDir();
-        const Cell &x = k[a].s, &y = k[b].s;
-        bool ea = !x.has && x.text.empty(), eb = !y.has && y.text.empty();
-        if (ea != eb) return eb;  // blanks always go last
-        int c = x.has && y.has ? (x.num < y.num ? -1 : x.num > y.num) : StrCmpLogicalW(x.text.c_str(), y.text.c_str());
-        if (c) return desc ? c > 0 : c < 0;
+        int c = order(k[a].s, k[b].s, desc);
+        for (size_t i = 0; !c && i < then.size(); i++) c = order(k[a].more[i], k[b].more[i], then[i].second);
+        if (c) return c < 0;
         c = StrCmpLogicalW(v[a].name.c_str(), v[b].name.c_str());
         return c ? c < 0 : a < b;
     });

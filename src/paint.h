@@ -28,6 +28,63 @@ inline void Round(HDC dc, const RECT& r, int rad, COLORREF fill, COLORREF border
     SetViewportOrgEx(dc, o.x, o.y, nullptr);
 }
 
+// A frosted panel with round ends: what is behind it blurred and tinted, a soft shadow, then whatever "draw" adds. "pad" is the shadow's width.
+template <class F> void Glass(HDC dc, const RECT& r, int pad, COLORREF tint, COLORREF edge, double alpha, F draw) {
+    int w = r.right - r.left + pad * 2, h = r.bottom - r.top + pad * 2, ox = r.left - pad, oy = r.top - pad;
+    BITMAPINFO bi{ { sizeof(BITMAPINFOHEADER), w, -h, 1, 32 } };
+    uint32_t* px = nullptr;
+    HDC m = CreateCompatibleDC(dc);
+    HBITMAP b = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, (void**)&px, nullptr, 0);
+    if (!b) { DeleteDC(m); return; }
+    auto o = SelectObject(m, b);
+    BitBlt(m, 0, 0, w, h, dc, ox, oy, SRCCOPY);
+    GdiFlush();
+    std::vector<uint32_t> was(px, px + w * h), line(std::max(w, h));
+    int rad = std::max(1, pad / 2);
+    auto blur = [&](uint32_t* p, int n, int step) {
+        for (int i = 0; i < n; i++) line[i] = p[i * step];
+        int sum[3]{}, span = rad * 2 + 1;
+        auto add = [&](int i, int k) { uint32_t c = line[std::clamp(i, 0, n - 1)]; for (int j = 0; j < 3; j++) sum[j] += k * (int)(c >> j * 8 & 255); };
+        for (int i = -rad; i <= rad; i++) add(i, 1);
+        for (int i = 0; i < n; i++) { p[i * step] = sum[0] / span | sum[1] / span << 8 | sum[2] / span << 16; add(i + rad + 1, 1); add(i - rad, -1); }
+    };
+    for (int k = 0; k < 3; k++) {  // three box blurs look like a gaussian one
+        for (int y = 0; y < h; y++) blur(px + y * w, w, 1);
+        for (int x = 0; x < w; x++) blur(px + x, h, w);
+    }
+    double round = h / 2. - pad, flat = w / 2. - pad - round;
+    auto outside = [&](double x, double y) { return std::hypot(std::max(0., fabs(x + .5 - w / 2.) - flat), y + .5 - h / 2.) - round; };  // distance from the edge
+    double tc[3]{ (double)GetBValue(tint), (double)GetGValue(tint), (double)GetRValue(tint) }, ec[3]{ (double)GetBValue(edge), (double)GetGValue(edge), (double)GetRValue(edge) };
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        uint32_t &c = px[y * w + x], old = was[y * w + x], v = 0;
+        double d = outside(x, y), in = std::clamp(.5 - d, 0., 1.), rim = std::clamp(1.5 + d, 0., 1.);
+        double fade = std::clamp(1 - std::max(0., outside(x, y - pad / 5.)) / (pad * .8), 0., 1.), dark = 1 - (GetGValue(tint) > 128 ? .15 : .28) * fade * fade;
+        double gray = ((c & 255) + (c >> 8 & 255) + (c >> 16 & 255)) / 3.;
+        for (int j = 0; j < 3; j++) {
+            double g = std::clamp(gray + ((c >> j * 8 & 255) - gray) * 1.5, 0., 255.);  // livelier colors, as real frosted glass seems to have
+            g += (tc[j] - g) * .66;
+            g += (ec[j] - g) * rim;
+            double back = (old >> j * 8 & 255) * dark;
+            v |= (uint32_t)(back + (g - back) * in + .5) << j * 8;
+        }
+        c = v;
+    }
+    SetViewportOrgEx(m, -ox, -oy, nullptr);
+    draw(m);
+    SetViewportOrgEx(m, 0, 0, nullptr);
+    GdiFlush();
+    int k = (int)(alpha * 256 + .5);
+    if (k < 256) for (int i = 0; i < w * h; i++) {
+        uint32_t v = 0;
+        for (int j = 0; j < 24; j += 8) v |= (uint32_t)(((was[i] >> j & 255) * (256 - k) + (px[i] >> j & 255) * k) >> 8) << j;
+        px[i] = v;
+    }
+    BitBlt(dc, ox, oy, w, h, m, 0, 0, SRCCOPY);
+    SelectObject(m, o);
+    DeleteObject(b);
+    DeleteDC(m);
+}
+
 inline bool HasEmoji(const wstring& s) {
     for (wchar_t c : s) if ((c >= 0xD83C && c <= 0xD83E) || (c >= 0x2600 && c <= 0x27BF) || c == 0x2B50 || c == 0x2B55 || c == 0x231A || c == 0x23F0) return true;
     return false;

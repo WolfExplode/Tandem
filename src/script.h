@@ -40,7 +40,8 @@ inline const wchar_t* kPrelude = LR"JS(
       refresh: function () { native('pane.refresh', which); },
       set filter(t) { native('pane.filter', which, String(t)); },
       set view(v) { native('pane.view', which, v); },
-      get tabs() { return native('pane.tabs', which); }, set tabs(t) { native('pane.settabs', which, t); }
+      get tabs() { return native('pane.tabs', which); }, set tabs(t) { native('pane.settabs', which, t); },
+      tab: function (i) { native('pane.tab', which, i); }
     };
   }
   g.__make = function (id) {
@@ -50,8 +51,19 @@ inline const wchar_t* kPrelude = LR"JS(
       button: function (o) { native('reg.button', id, o.label || '', o.icon || '', o.tip || '', reg(o.run), reg(o.ctrl)); },
       command: function (o) { native('reg.command', id, o.title, o.key || '', reg(o.run), o.group || ''); },
       menu: function (o) { native('reg.menu', id, o.label, reg(o.when), reg(o.run), o.group || ''); },
-      search: function (o) { native('reg.search', id, o.hint || 'Search', reg(o.run)); },
+      quick: function (o) { native('reg.quick', id, o.key, o.title || '', reg(o.run)); },
+      search: function (o) {
+        native('reg.search', id, o.hint || 'Search in {folder}', reg(o.run), reg(o.menu));
+        return { set hint(t) { native('search.hint', String(t)); } };
+      },
       status: function (f) { native('reg.status', id, reg(f)); },
+      section: function (o) {
+        var c = native('reg.section', id, o.title, reg(o.when), reg(function (items, token) {
+          new Promise(function (ok) { ok(o.rows(items)); }).then(function (r) {
+            native('section.rows', c, token, (r || []).map(function (x) { return typeof x === 'string' ? [x] : Array.isArray(x) ? [String(x[0]), String(x[1])] : [String(x.label), String(x.value)]; }), '');
+          }, function (e) { native('section.rows', c, token, [], String(e && e.message || e)); });
+        }), !!o.search);
+      },
       detail: function (o) { native('reg.detail', id, o.label, reg(o.value)); },
       on: function (ev, f) { native('reg.on', id, ev, reg(f)); },
       column: function (o) {
@@ -63,7 +75,7 @@ inline const wchar_t* kPrelude = LR"JS(
         }));
         function put(it, t) { var n = null; if (t && typeof t === 'object') { n = t.sort; t = t.text; } else if (typeof t === 'number') n = t; native('cell', c, it.path, it.key, t === undefined || t === null ? '' : String(t), n); }
       },
-      run: function (args, o) { o = o || {}; return later('run', [].concat(args).map(String), o.cwd || '', o.title || '', o.show || 'panel'); },
+      run: function (args, o) { o = o || {}; return later('run', [].concat(args).map(String), o.cwd || '', o.title || '', o.show || 'console'); },
       open: function (p, o) { native('open', p, o || {}); },
       panel: function (o) {
         var id, p = {
@@ -71,25 +83,35 @@ inline const wchar_t* kPrelude = LR"JS(
           set: function (k, v) { native('panel.set', id, k, v); },
           preview: function (t) { native('panel.preview', id, [].concat(t).join('\n')); },
           status: function (t) { native('panel.status', id, String(t)); },
+          show: function (keys, on) { native('panel.show', id, [].concat(keys), on !== false); },
+          button: function (i, o) { native('panel.button', id, i, o); },
+          rows: function (r) { native('panel.rows', id, r); },
           close: function () { native('panel.close', id); }
         };
         function run(f, v) { if (!f) return; var r = f(v, p); if (r && typeof r.then === 'function') r.then(null, report); }
         var bs = o.buttons || [];
         id = native('panel.open', { title: o.title, height: o.height, fields: o.fields || [], buttons: bs.map(function (b) { return b.label; }) },
-          reg(function (i, v) { run(bs[i].run, v); }), reg(function (v) { run(o.change, v); }), reg(function () { if (o.close) o.close(); }));
+          reg(function (i, v) { run(bs[i].run, v); }), reg(function (v) { run(o.change, v); }), reg(function () { if (o.close) o.close(); }), reg(o.cell && function (k, v) { var r = o.cell(k, v, p); if (r && typeof r.then === 'function') r.then(null, report); }), o.rows || null);
         run(o.change, p.values);
         return p;
       },
-      choose: function (items) { return native('choose', items, 0); },
+)JS" LR"JS(      choose: function (items, o) { return native('choose', items, o && o.at || ''); },
       settings: {
         get: function (k, d) { var v = native('settings.get')[k]; return v === undefined || v === null ? d : v; },
         set: function (k, v) { native('settings.set', k, v); }
       },
       mark: function (p, o) { native('mark', p, o && o.color || '', o && o.icon || ''); },
-      find: function (o) { o.dirs = [].concat(o.dirs); return later('find', o); },
+      markRule: function (pattern, o) { native('markrule', pattern, o.color || '', o.icon || ''); },
+      find: function (o) {
+        o = Object.assign({}, o, { dirs: [].concat(o.dirs || []) });
+        if (o.progress) o.progress = reg(o.progress);
+        return later('find', o);
+      },
       hash: function (p, kind) { return later('hash', p, kind || 'sha256'); },
       property: function (p, name) { return later('getprop', p, name); },
       setProperty: function (p, name, v) { native('setprop', p, name, String(v)); },
+      meta: function (p) { return later('meta', p); },
+      setMeta: function (list, label) { return later('setmeta', [].concat(list), label || ''); },
       attributes: function (p, o) { native('attributes', p, o); },
       link: function (target, at, kind) { native('link', target, at, kind || 'shortcut'); },
       convertImage: function (from, to, o) { return later('image', from, to, o || {}); },
@@ -106,6 +128,9 @@ inline const wchar_t* kPrelude = LR"JS(
       confirm: function (t) { return native('confirm', t); },
       log: function () { native('log', id, [].map.call(arguments, function (x) { return typeof x === 'string' ? x : JSON.stringify(x); }).join(' ')); },
       act: function (name) { native('act', name); },
+      get buttons() { return native('buttons'); },
+      get usualToolbars() { return native('usualbars'); },
+      get dataFolder() { return native('datadir'); },
       get clipboard() { return native('clip.get'); }, set clipboard(t) { native('clip.set', String(t)); },
       listFile: function (paths) { return native('listfile', paths); },
       readText: function (p) { return native('read', p); },
@@ -121,7 +146,7 @@ inline const wchar_t* kPrelude = LR"JS(
       formatSize: function (n) { return native('fmtsize', n); },
       folderSize: function (p) { return later('foldersize', p); },
       disk: function (p) { return native('disk', p); },
-      everything: function (q, o) { return later('everything', q, o && o.max || 5000); },
+      everything: function (q, o) { o = o || {}; return later('everything', q, o.max || 5000, (o.matchCase ? 1 : 0) | (o.wholeWords ? 2 : 0) | (o.matchPath ? 4 : 0) | (o.matchAccents ? 16 : 0)); },
       sleep: function (ms) { return later('sleep', ms); },
       store: {
         get: function (k, d) { var v = native('store.get', id, k); return v === null ? d : v; },

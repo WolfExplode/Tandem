@@ -1,57 +1,8 @@
 // Heavier jobs that addons start and that run on background threads.
 #pragma once
-#include "columns.h"
+#include "find.h"
 #include <propkey.h>
 #include <wincodec.h>
-using Stop = std::shared_ptr<std::atomic<bool>>;
-
-inline double ToMs(const FILETIME& f) { return (double)(((uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10000) - 11644473600000.0; }
-inline FILETIME FromMs(double ms) { uint64_t v = (uint64_t)((ms + 11644473600000.0) * 10000); return { (DWORD)v, (DWORD)(v >> 32) }; }
-
-inline bool FileContains(const wstring& path, const wstring& what, bool exact) {
-    string raw;
-    if (!ReadAll(path, raw)) return false;
-    wstring text;
-    if (raw.size() >= 2 && (raw[0] == '\xFF' && raw[1] == '\xFE')) text.assign((const wchar_t*)(raw.data() + 2), (raw.size() - 2) / 2);
-    else text = W(raw, MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), (int)raw.size(), nullptr, 0) ? CP_UTF8 : CP_ACP);
-    for (auto& c : text) if (!c) c = L' ';
-    return exact ? text.find(what) != wstring::npos : StrStrIW(text.c_str(), what.c_str()) != nullptr;
-}
-// Walks folders and returns the items that pass every test in the options.
-inline J FindFiles(const J& o, const Stop& stop) {
-    J r = J::Array();
-    wstring names = o[L"names"].str(), skip = o[L"skip"].str(), text = o[L"contains"].str(), kind = o[L"kind"].str(L"files");
-    double lo = o[L"minSize"].num(-1), hi = o[L"maxSize"].num(-1), after = o[L"after"].num(0), before = o[L"before"].num(0);
-    bool deep = o[L"deep"].b(true), hid = o[L"hidden"].b(false), exact = o[L"matchCase"].b(false);
-    size_t limit = (size_t)o[L"limit"].num(100000);
-    for (auto& root : o[L"dirs"].list()) {
-        wstring base = CleanPath(root);
-        vector<wstring> todo{ base };
-        while (!todo.empty() && !*stop && r.a.size() < limit) {
-            wstring d = std::move(todo.back());
-            todo.pop_back();
-            vector<Entry> v;
-            DWORD err = 0;
-            ListFolder(d, hid, v, err);
-            for (auto& e : v) {
-                if (*stop) break;
-                if (!skip.empty() && PathMatchSpecExW(e.name.c_str(), skip.c_str(), PMSF_MULTIPLE) == S_OK) continue;
-                wstring full = Join(d, e.name);
-                if (e.isDir() && deep && !(e.attr & FILE_ATTRIBUTE_REPARSE_POINT)) todo.push_back(full);
-                if (e.isDir() ? kind == L"files" : kind == L"folders") continue;
-                if (!names.empty() && PathMatchSpecExW(e.name.c_str(), names.c_str(), PMSF_MULTIPLE) != S_OK) continue;
-                if (!e.isDir() && ((lo >= 0 && (double)e.size < lo) || (hi >= 0 && (double)e.size > hi))) continue;
-                double ms = ToMs(e.mt);
-                if ((after && ms < after) || (before && ms > before)) continue;
-                if (!text.empty() && (e.isDir() || !FileContains(full, text, exact))) continue;
-                J j;
-                j.set(L"path", full).set(L"name", e.name).set(L"rel", full.substr(base.size() + (base.back() != L'\\'))).set(L"isDir", J(e.isDir())).set(L"size", (double)e.size).set(L"modified", ms).set(L"ext", e.isDir() ? L"" : Ext(e.name));
-                r.push(j);
-            }
-        }
-    }
-    return r;
-}
 
 // Converts, resizes and rotates with the codecs built into Windows. Returns "" or what went wrong.
 inline wstring ConvertImage(const wstring& from, const wstring& to, const J& o) {

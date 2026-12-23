@@ -355,14 +355,15 @@ inline void DrainUI() {
     for (auto& f : q) f();
 }
 
-// Small worker pool. Newest jobs run first, so what is on screen now loads first.
+// Small worker pool. Newest jobs run first, so what is on screen now loads first; "inOrder" keeps them in line.
 class Pool {
     std::mutex mx;
     std::condition_variable cv;
     std::deque<std::function<void()>> q;
     int want, running = 0;
+    bool fifo;
 public:
-    explicit Pool(int n) : want(n) {}
+    explicit Pool(int n, bool inOrder = false) : want(n), fifo(inOrder) {}
     void add(std::function<void()> f) {
         std::lock_guard l(mx);
         q.push_back(std::move(f));
@@ -376,8 +377,7 @@ public:
                     {
                         std::unique_lock l(mx);
                         cv.wait(l, [&] { return !q.empty(); });
-                        job = std::move(q.back());
-                        q.pop_back();
+                        if (fifo) { job = std::move(q.front()); q.pop_front(); } else { job = std::move(q.back()); q.pop_back(); }
                     }
                     job();
                 }

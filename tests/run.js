@@ -39,11 +39,11 @@ const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, Strin
   await step('views', async () => {
     app.pane.view = 'flat'; await settle(); ok('flat, mixed', app.pane.items.length === 15, names());
     app.pane.view = 'flat-files'; await settle(); ok('flat, files only', app.pane.items.length === 12 && !app.pane.items.some(i => i.isDir), names());
-    app.pane.view = 'flat-grouped'; await settle(); ok('flat, grouped', state().heads.some(h => h === 'sub\\deep=1'), state().heads);
+    app.pane.view = 'flat-grouped'; await settle(); ok('flat, each folder followed by its contents', names().slice(0, 7).join() === 'empty,.keep,sub,deep,bottom.txt,inner.txt,file1.txt' && !state().heads.length, names());
     app.test('snap', OUT + '\\flat.png');
     app.pane.view = 'flat-off'; await settle();
     app.pane.filter = 'FILE1'; ok('filter', names().length === 2, names()); app.pane.filter = '';
-    app.test('key', 114); ok('one pane', state().dual === false); app.test('key', 114); ok('two panes', state().dual === true);
+    app.act('dual'); ok('one pane', state().dual === false); app.act('dual'); ok('two panes', state().dual === true);
     app.act('newtab'); await settle(); ok('new tab', state().tabs === 2); app.act('closetab'); await settle(); ok('close tab', state().tabs === 1);
     app.pane.go(A + '\\sub'); await settle(); app.act('back'); await settle(); ok('back', app.pane.path === A, app.pane.path);
     app.act('up'); await settle(); ok('up selects where you were', app.pane.path === R && app.pane.selected.map(i => i.name).join() === 'A', app.pane.selected);
@@ -69,6 +69,29 @@ const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, Strin
     ok('progress lines rewrite', /^step 2\r?\n?$/.test(p.output), p.output);
   });
   await step('everything', async () => { const f = await app.everything('"C:\\Windows\\" notepad.exe', { max: 20 }); ok('Everything search', f.some(x => /notepad\.exe$/i.test(x)), f); });
+  await step('search box', async () => {
+    const d = R + '\\Looking', put = (n) => app.writeText(d + '\\' + n, 'x'); try { app.mkdir(d); app.mkdir(d + '\\Deep cat'); } catch (e) {}
+    ['Cat photo.txt', 'concat.txt', 'caf\u00e9 cat.txt', 'dog.txt', 'Deep cat\\bird.txt'].forEach(put);
+    const E = { folder: 0, all: 1, windows: 2, tandem: 3, matchCase: 5, wholeWords: 6, regex: 7, accents: 8, path: 9 }, flip = (k) => app.test('search', '', E[k]);
+    const look = async (text) => { app.pane.go(d); await settle(); app.test('search', text); for (let i = 0; i < 100 && !/ found|finished|answer|running/.test(state().toast); i++) await app.sleep(50); await settle(); const r = state().title.indexOf('Search') < 0 ? state().toast : names().sort().join(); app.toast('-'); return r; };
+    const is = async (name, text, want) => { const got = await look(text); ok('search: ' + name, got === want, got); };
+    const both = async (e) => {
+      await is(e + ' any case', 'CAT', ['Cat photo.txt', 'Deep cat', 'caf\u00e9 cat.txt', 'concat.txt'].sort().join());
+      await is(e + ' several words', 'photo cat', 'Cat photo.txt');
+      await is(e + ' ignores accents', 'cafe', 'caf\u00e9 cat.txt');
+      flip('accents'); await is(e + ' minds accents', 'cafe', ''); flip('accents');
+      flip('matchCase'); await is(e + ' match case', 'Cat', 'Cat photo.txt'); flip('matchCase');
+      flip('wholeWords'); await is(e + ' whole words', 'cat', ['Cat photo.txt', 'Deep cat', 'caf\u00e9 cat.txt'].sort().join()); flip('wholeWords');
+      flip('regex'); await is(e + ' regular expression', '^(dog|con).*txt$', 'concat.txt,dog.txt'); flip('regex');
+      flip('path'); await is(e + ' whole path', '"deep cat\\bird"', 'bird.txt'); flip('path');
+    };
+    ok('search hint follows the choice', flip('tandem') === 'Files in {folder}'); await both('Tandem');
+    flip('regex'); await is('unfinished expression explained', '(', "That regular expression isn't finished"); flip('regex');
+    await app.sleep(2500); flip('folder'); await both('Everything');
+    flip('all'); app.pane.go(d); await settle(); app.test('search', 'notepad.exe'); await app.sleep(800); ok('search: all drives', app.pane.items.some(i => /\\Windows\\/i.test(i.path)), names().slice(0, 5));
+    flip('windows'); const w = await look("it's 100% cat"); ok('search: Windows Search answers', !/answer|running/.test(w), w);
+    flip('folder');
+  });
   await step('scale', async () => {
     const t = Date.now(); app.pane.go(R + '\\Big'); for (let i = 0; i < 400 && state().loading; i++) await app.sleep(10);
     const ms = Date.now() - t; ok('20,000 files', app.pane.items.length === 20000, app.pane.items.length); lines.push('      20,000 files shown in ' + ms + ' ms');
@@ -76,6 +99,19 @@ const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, Strin
   await step('pictures', async () => {
     app.pane.go(A); await settle(); app.pane.view = 'group:Modified'; app.pane.view = 'thumbs'; app.other.go(A); await settle(1500);
     app.act('detail'); app.pane.select(['pic.png']); app.test('key', 32); app.test('key', 32); app.test('snap', OUT + '\\thumbs.png'); await app.sleep(1500); app.test('snap', OUT + '\\thumbs.png');
+  });
+  await step('zoom', async () => {
+    app.other.view = 'thumbs'; await settle(900);
+    const zoom = (...a) => app.test('zoom', ...a), before = zoom();
+    zoom(0, 1); zoom(0, 1); let z = zoom(1, -1);
+    ok('each pane has its own zoom', before.here === 134 && z.here === 147 && z.other === 127, z);
+    await app.sleep(400); z = zoom(); ok('the zoom pop-up shows', z.hud === 1 && z.otherHud === 1, z);
+    app.test('snap', OUT + '\\zoom.png');
+    await app.sleep(1600); z = zoom(); ok('and goes away', z.hud === 0 && z.otherHud === 0, z);
+    for (let i = 0; i < 40; i++) zoom(0, 1);
+    ok('zoom stops at the largest size', zoom().here === 268, zoom());
+    zoom(0, -1); ok('and comes back down in steps of 5%', zoom().here === 261, zoom()); zoom(0, 1);
+    await app.sleep(400); app.settings.set('theme', 'light'); app.test('snap', OUT + '\\zoom-light.png'); app.settings.set('theme', 'dark');
   });
   lines.push(bad ? bad + ' FAILED' : 'ALL PASSED'); app.writeText(OUT + '\\result.txt', lines.join('\n')); app.test('quit');
 })();

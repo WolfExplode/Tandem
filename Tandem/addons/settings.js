@@ -9,11 +9,17 @@ app.command({ title: 'Settings', key: 'Ctrl+,', run: () => app.panel({
     { key: 'custom', label: 'Custom color', value: S.get('accent', '#4DB8A8'), hint: '#4DB8A8' },
     { key: 'checkboxes', label: 'Checkboxes beside files', type: 'check', value: S.get('checkboxes', false) },
     { key: 'gridLines', label: 'Grid lines in details', type: 'check', value: S.get('gridLines', false) },
-    { key: 'friendlyDates', label: 'Say Today and Yesterday', type: 'check', value: S.get('friendlyDates', true) }
+    { key: 'friendlyDates', label: 'Say Today and Yesterday', type: 'check', value: S.get('friendlyDates', true) },
+    { key: 'autoThumbs', label: 'Thumbnails for picture folders', type: 'check', value: S.get('autoThumbs', true) },
+    { key: 'blankUp', label: 'Double-click a blank spot to go up', type: 'check', value: S.get('blankUp', true) },
+    { key: 'console', label: 'Run console programs in here', type: 'check', value: S.get('console', true) },
+    { key: 'history', label: 'Remember the folders I open', type: 'check', value: S.get('history', true) },
+    { key: 'editsChangeDate', label: 'Editing details updates Modified', type: 'check', value: S.get('editsChangeDate', false) },
+    { key: 'typing', label: 'Typing in a list', type: 'choice', options: ['Filters it', 'Jumps to a name'], value: S.get('typing', 'filter') === 'find' ? 'Jumps to a name' : 'Filters it' }
   ],
   change: (v) => {
     const c = v.accent === 'Custom' ? v.custom.trim() : ACCENTS[v.accent];
-    const want = { theme: THEMES[v.theme], checkboxes: v.checkboxes, gridLines: v.gridLines, friendlyDates: v.friendlyDates };
+    const want = { theme: THEMES[v.theme], checkboxes: v.checkboxes, gridLines: v.gridLines, friendlyDates: v.friendlyDates, autoThumbs: v.autoThumbs, blankUp: v.blankUp, console: v.console, history: v.history, editsChangeDate: v.editsChangeDate, typing: v.typing === 'Filters it' ? 'filter' : 'find' };
     if (/^#[0-9a-f]{6}$/i.test(c)) want.accent = c;
     Object.keys(want).forEach(k => { if (S.get(k, null) !== want[k]) S.set(k, want[k]); });
   }

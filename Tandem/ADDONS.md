@@ -25,8 +25,12 @@ app.button({
 | `app.mark(path, {color, icon})` | Colors a name or puts a mark beside it. `null` clears it. Set these again each time the addon loads |
 | `app.column({title, width, align, value(item)})` | Column. Return text, a number, or `{text, sort}`; promises work too |
 | `app.detail({label, value(item)})` | Line in the Details pane |
+| `app.section({title, rows(items), when(items), search})` | A section of the Details pane that starts closed (see below) |
 | `app.status(path => text)` | Text in the status bar |
-| `app.search({hint, run(text)})` | The toolbar search box |
+| `app.search({hint, run(text), menu(text, live)})` | The toolbar search box. `{folder}` in `hint` becomes the folder name. `menu` runs when its arrow is clicked; `live` is true while typing or showing results. Returns an object whose `hint` you can set |
+| `app.quick({key, title, run(text)})` | A symbol such as `'>'` that starts a line in the palette (Ctrl+K). Commands and tabs are listed there by themselves |
+| `app.markRule('*.psd', {color, icon})` | The same for every name that fits a pattern. A mark on the file itself wins |
+| `app.on('open', (item, {ctrl, tab}) => ...)` | Runs before something is opened. Return `true` to take over |
 | `app.on('navigate' / 'select' / 'start' / 'moved', fn)` | Runs when that happens. `navigate` gets `(path, {from, active})`, `moved` gets `[[from, to], ...]` |
 
 ## Panels
@@ -43,11 +47,46 @@ app.panel({
 });
 ```
 
-- Field `type`: `'text'` (the default), `'number'` (`null` when empty), `'check'`, `'choice'` (with `options`), `'folder'` or `'area'`
+- Field `type`: `'text'` (the default), `'number'` (`null` when empty), `'check'`, `'choice'` (with `options`), `'folder'`, `'area'` or `'button'` (a quiet one that calls `cell` with its `key`; `set` gives it its text)
 - `change` runs when the panel opens and shortly after each edit. Enter presses the first button and Esc closes the panel
-- The panel has `.values`, `.set(key, value)`, `.preview(text or lines)`, `.status(text)` and `.close()`
+- The panel has `.values`, `.set(key, value)`, `.preview(text or lines)`, `.status(text)`, `.button(position, {label, hidden})`, `.show(keys, on)` (fields start out of sight with `hidden: true`) and `.close()`
 
 `batch-rename.js` is a full example.
+
+### Rows
+
+For lists that grow and shrink, such as the rules in `find-files.js`. They take the space beside the fields.
+
+```js
+let names = ['one'];
+const rows = () => names.map((value, i) => ({ indent: 0, cells: [{ key: 'n' + i, value }, { key: 'x' + i, type: 'button', value: 'Remove', w: 80 }] }));
+app.panel({ title: 'Names', rows: rows(), cell: (key, value, panel) => {
+  const i = +key.slice(1);
+  if (key[0] === 'n') names[i] = value; else { names.splice(i, 1); panel.rows(rows()); }
+} });
+```
+
+- Cell `type`: `'text'` (the default), `'check'`, `'choice'` (with `options`), `'button'`, `'label'` or `'area'`. A single `'area'` fills all the space
+- `w` is the width. Cells without it share what is left. `tip`, `hint` and `focus: true` are optional. `quiet: true` drops the box around a button, and a Segoe MDL2 character as its `value` makes it an icon. `hover: true` shows a cell only while its row is in use. `faint: true` on a row grays its text
+- `cell` runs when something is typed, picked or pressed. `panel.rows(list)` replaces the rows and keeps the cursor where it was
+
+## Sections in the Details pane
+
+For details that are slow to read. `rows` runs only while the section is open, once the selection settles.
+
+```js
+app.section({
+  title: 'Checksums',
+  when: (items) => items.length === 1 && !items[0].isDir,
+  rows: async ([file]) => ['Of the contents', ['MD5', await app.hash(file.path, 'md5')], ['SHA-256', await app.hash(file.path)]]
+});
+```
+
+- `rows` gets the selected items and returns, or promises, a list of `[label, value]` or `{label, value}`. A plain string is a heading
+- `when` hides the section when it returns false. It runs on every selection, so keep it quick. Leave it out to always show the section
+- `search: true` adds a box that filters the rows
+- An answer that arrives after the selection has changed is dropped. If `rows` fails, the section shows the error's message
+- Tandem remembers which sections are open
 
 ## The panes
 
@@ -55,7 +94,7 @@ app.panel({
 
 - `.path`, `.paths` (selected paths), `.selected`, `.items`
 - `.go(path, {newTab: true})`, `.select(names)`, `.refresh()`, `.show(title, paths, groups)` (`groups` is optional: one heading per path)
-- `.tabs`: read or replace the tabs. Each has `path`, `name`, `color`, `lock` and `current`
+- `.tabs`: read or replace the tabs. Each has `path`, `name`, `color`, `lock`, `current` and, for a tab in a group, `group` with its `name`, `color` and `shut`
 - `.filter = 'text'`
 - `.view = 'details'`, `'thumbs'`, `'list'`, `'pictures'`, `'flat'`, `'flat-grouped'`, `'flat-files'`, `'flat-off'`, `'sort:-Size'`, `'group:Type'`, `'group:none'`, `'column:Length'`
 
@@ -65,21 +104,85 @@ An item has `name`, `path`, `ext`, `isDir`, `size` and `modified` (milliseconds)
 
 `await app.run([program, ...args], options)` gives `{code, output, stopped}`. Each argument is quoted for you, so odd file names are safe.
 
-- `show`: `'panel'` (live output with a Stop button, the default), `'hidden'`, `'window'` or `'detach'`
+- `show` says where it runs:
+  - `'console'` (the default): in the console, a real terminal. The program can use colors and ask questions, and is stopped when Tandem closes. `output` is the text as shown there
+  - `'app'`: for a program with a window of its own. What it prints appears in the console, which opens at the first line. It can't be typed into, and it carries on when Tandem closes
+  - `'hidden'`: only you see it. `output` is exact, so use this when you read it
+  - `'window'`: a separate console window. `'detach'`: on its own, unseen
 - `cwd`, `title`
+- Programs in the console find `TANDEM_CONSOLE=1` in their environment. `pythonw`, `pyw` and `javaw` are run as `python`, `py` and `java`, so that they can be heard
+- What a program starts shares its console too, unless it asks Windows for a new window (`start` in a batch file does) or keeps the output to itself
 - For very long selections pass `app.listFile(paths)`, a UTF-8 text file with one path per line
 
 ## Everything else
 
-- Files: `readText`, `writeText`, `exists`, `list`, `rename`, `mkdir`, and `copy`, `move`, `trash` (these three return promises)
+- Files: `readText`, `writeText`, `exists`, `list`, `rename`, `mkdir` (one path or a list), and `copy`, `move`, `trash` (these three return promises)
 - More files: `copyAs(pairs)` and `moveAs(pairs)` take `[[from, to], ...]` with full paths. `renameAll(pairs)` returns `{done, problem}` and handles swapped names
-- `find({dirs, names, skip, contains, kind, deep, hidden, minSize, maxSize, after, before})` returns a promise of items with `rel`, the path inside the folder
+- `find({dirs, names, skip, contains, kind, deep, hidden, minSize, maxSize, after, before, tags, stars})` returns a promise of items with `rel`, the path inside the folder. For more, give it rules (see below)
 - `hash(path, 'sha256' or 'md5')`, `convertImage(from, to, {width, height, rotate, quality})`, `splitFile(path, size, folder)`, `joinFiles(parts, to)`: promises. `stop()` ends any that are running, and `find`
+- `await meta(path)` gives a file's details: `title`, `artist`, `album`, `year`, `comment`, `tags` (a list), `rating` (0 to 5), `cover` (true or false) and more, with `editable` listing what can be changed. `await setMeta([{path, title, tags, rating, cover}], 'Undo label')` changes them in one step that can be undone, and gives a list of problems. `cover` takes a picture file, and `''` clears a field
 - `attributes(path, {readonly, hidden, system, archive, modified, created})`, `property(path, 'System.Title')` (a promise), `setProperty(path, name, value)`, `link(target, at, 'shortcut' / 'symbolic' / 'hard')`, `wallpaper(path)`
 - Undo covers renames, copies, moves, deletes, links and new folders. For files made by `convertImage`, `splitFile`, `joinFiles` or a program, call `made('Convert 3 files', paths)`
-- Asking: `ask(title, default)`, `confirm(text)`, `toast(text)`, `choose(['One', 'Two'])` (a menu; gives the position, or -1)
-- Look: `settings.get(name, default)`, `settings.set(name, value)` for `theme`, `accent`, `checkboxes`, `gridLines` and `friendlyDates`
-- `clipboard`, `env(name)`, `open(path, {args, verb, cwd})`, `log(...)`, `sleep(ms)`, `formatSize(n)`, `folderSize(path)`, `disk(path)`, `everything(query)`
+- Asking: `ask(title, default)`, `confirm(text)`, `toast(text)`, `choose(['One', 'Two'])` (a menu; gives the position, or -1). An entry can be `{label, on, dot, off}` for a tick, a dot or grayed out, `''` is a line, and `{at: 'search'}` as the second argument opens it under the search box
+- Look: `settings.get(name, default)`, `settings.set(name, value)` for `theme`, `accent`, `checkboxes`, `gridLines`, `friendlyDates`, `autoThumbs`, `editsChangeDate`, `blankUp`, `console` (double-clicked and toolbar programs run in the console), `shell` (what New shell starts, `'powershell.exe -NoLogo'`), `history`, `lockBars`, `typing` (`'filter'` or `'find'`), `aliases` (short folder names) and `bars` (see below)
+- `act(name)` runs one of Tandem's own commands, such as `act('dual')`. Their names are in `src/acts.h`
+- `clipboard`, `env(name)`, `open(path, {args, verb, cwd})`, `log(...)`, `sleep(ms)`, `formatSize(n)`, `folderSize(path)`, `disk(path)`, `everything(query, {max, matchCase, wholeWords, matchPath, matchAccents})`
 - Remembering: `app.store.get(key, default)`, `app.store.set(key, value)`
+
+## Search rules
+
+```js
+await app.find({ dirs: 'D:\\Papers', where: { match: 'all', rules: [
+  { what: 'contents', value: 'state of the art' },
+  { what: 'size', max: 10 * 1048576 },
+  { match: 'any', rules: [{ what: 'ext', is: 'equals', value: 'pdf' }, { what: 'System.Author', value: 'Smith' }] }
+] } });
+```
+
+- Groups: `match` is `'all'`, `'any'` or `'none'`. With `inside: true` it finds folders that directly hold such an item
+- Text: `what` is `name`, `stem`, `ext`, `path`, `folder`, `contents`, `type`, `target` or `label`. `is` is `'contains'` (the default), `'equals'`, `'starts'`, `'ends'`, `'like'` (wildcards), `'regex'`, `'any'` or `'all'` (words) or `'empty'`. Add `matchCase`, `wholeWords` or `matchAccents`
+- Numbers: `min` and `max` for `size`, `folderSize`, `items`, `pathLength`, `modified`, `created`, `opened` (milliseconds) or `timeOfDay` (minutes)
+- `what` can also be a Windows property such as `'System.Title'`, or a list of them. With `min` or `max` it is compared as a number; add `date: true` for dates
+- `{what: 'is', value}` is `file`, `folder`, `link`, `readonly`, `hidden`, `system`, `archive`, `compressed`, `encrypted`, `offline`, `pinned` or `notIndexed`
+- `not: true` turns a rule around. A file that can't be tested, such as one that can't be read, passes neither way
+- Contents covers text files up to 64 MB, Word, Excel and PowerPoint files, PDFs, and other documents that Windows has a reader for. Scanned pages have no text to find
+- Beside `where`: `from` (a list of paths to look at instead of whole folders), `partial: true` (keep what was found when stopped) and `progress({looked, found, unread})`
+
+`skip` takes names, wildcards and paths. `node_modules\*` keeps the folder and leaves out what is in it.
+
+## The toolbars
+
+`settings.get('bars')` is a list of toolbars, or `undefined` while they are the usual ones. Setting it changes them at once, and setting it to `null` puts the usual ones back.
+
+```js
+app.settings.set('bars', [{ name: 'Mine', big: true, items: [
+  { type: 'menu', id: 'view' },                                     // view, tools, more, help, places
+  { type: 'act', id: 'dual', show: 'icon' },                        // show: both, icon or text
+  { type: 'path', path: '%USERPROFILE%\\Downloads', name: 'New' },  // a folder, file or program
+  { type: 'folder', name: 'Work', items: [] },                      // a drop-down button
+  { type: 'run', name: 'Edit', command: 'notepad.exe {files}' },    // also {file} {folder} {other}
+  { type: 'command', id: 'Settings' },                              // an addon command, by title
+  { type: 'button', id: 'My button' },                              // an addon button, by label
+  { type: 'sep' }, { type: 'gap' }, { type: 'search' }, { type: 'addons' }
+] }]);
+```
+
+A button can also have `color` and `icon`: an emoji, a Segoe MDL2 character, or the path of a picture, icon or program (`tool.exe,2` takes its third icon). A toolbar with `off: true` is hidden. Buttons made with `app.button` appear where `addons` is, unless they have a place of their own.
+
+`app.usualToolbars` is the starting set, and `app.buttons` lists the labels of all addon buttons.
+
+### Icon sets
+
+`settings.set('iconSet', 'mine')` gives the commands and menus the icons in `Tandem/data/icons/mine` (a full path works too), and `''` goes back to Tandem's own. The folder holds the pictures and an `icons.json`:
+
+```json
+{
+  "sheets": [{ "file": "small.png", "size": 22 }, { "file": "large.png", "size": 32 }],
+  "icons": { "dual": [1, 4], "Sort by": [2, 4], "trash": "bin.png" },
+  "dark": { "dual": [1, 1] }
+}
+```
+
+`[column, row]` counts from 1 and is the same on every sheet. `dark` replaces icons in the dark themes. Names are the commands and menus in `src/acts.h`, or the text of a menu entry. Anything left out keeps its usual icon, and a button can use any of them with `icon: 'set:dual'`.
 
 Addons share one thread with the window. One that stays busy for 5 seconds is stopped, so use `app.run` for heavy work.
