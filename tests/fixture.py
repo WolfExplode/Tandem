@@ -76,3 +76,8 @@ put('Find/letter.docx', docx('<w:p><w:r><w:t xml:space="preserve">We com</w:t></
 put('Find/broken.docx', b'not really a Word file')
 put('Find/notes.txt', 'compare our\r\n  algorithm, caf\u00e9 cat concatenate'.encode(), 10); put('Find/utf16.txt', 'compare our algorithm'.encode('utf-16'), 400)
 put('Find/sub/song.mp3', AUDIO * 40, 40); put('Find/sub/big.bin', b'q' * 3000000, 2); put('Find/sub/deep/last.txt', b'cat', 1); (root / 'Find' / 'hollow').mkdir()
+# Text files in every form a preview has to read, and some that only look like text
+code = b''.join(b'// line %d\nfunction f%d() {\n\treturn %d;\n}\n' % (i, i, i) for i in range(400))
+put('Texts/code.js', code); put('Texts/few.json', b'{ "a": 1 }'); put('Texts/prose.md', b'# Title\n\n' + b'A long paragraph that has to wrap to be readable. ' * 30)
+put('Texts/utf16.txt', 'Wide \u5fc3\u97f3 text\r\nsecond'.encode('utf-16')); put('Texts/utf8.txt', '\u5fc3\u97f3 '.encode() * 3000); put('Texts/ansi.txt', b'caf\xe9 na\xefve\r\n' * 5)
+put('Texts/empty.txt', b''); put('Texts/binary.dat', bytes(range(256)) * 20); put('Texts/link.url', b'[InternetShortcut]\r\nURL=https://example.com/\r\n'); put('Texts/pic.png', png(320, 200, (80, 160, 220)))

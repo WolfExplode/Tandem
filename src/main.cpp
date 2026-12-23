@@ -4,6 +4,7 @@
 #include "script.h"
 #include "paint.h"
 #include "folder.h"
+#include "textpic.h"
 #include <set>
 #include <wincodec.h>
 
@@ -367,13 +368,13 @@ void SelectOnly(Pane& p, int v) {
 // ---------- thumbnails ----------
 void ViewsRedraw();
 Thumb* GetThumb(const wstring& path, const Entry& e, int px) {
-    wstring key = path + L"|" + std::to_wstring(px) + L"|" + std::to_wstring(e.mt.dwLowDateTime);
+    wstring key = path + L"|" + std::to_wstring(px) + L"|" + std::to_wstring(e.mt.dwLowDateTime) + (light ? L"|l" : L"");  // pages of text follow the theme
     auto it = cache.find(key);
     if (it != cache.end()) { lru.splice(lru.begin(), lru, it->second.it); return it->second.ready && it->second.t.bmp ? &it->second.t : nullptr; }
     lru.push_front(key);
     cache[key].it = lru.begin();
-    thumbPool.add([=, dir = e.isDir() && !Rooted(e.name)] {
-        Thumb t = dir ? LoadFolderThumb(path, px) : LoadThumb(path, px);
+    thumbPool.add([=, dir = e.isDir() && !Rooted(e.name), lit = light, most = S(12)] {
+        Thumb t = dir ? LoadFolderThumb(path, px) : LoadFileThumb(path, px, lit, most);
         PostUI([=] {
             auto f = cache.find(key);
             if (f == cache.end()) { if (t.bmp) DeleteObject(t.bmp); return; }

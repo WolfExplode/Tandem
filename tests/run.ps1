@@ -14,7 +14,7 @@ $env:TEMP = $env:TMP = "$work\temp"  # what the addons leave there goes with the
 $exe = "$PSScriptRoot\..\Tandem\Tandem.exe"
 $jobs = @(
     foreach ($t in 'run', 'runaway', 'tools', 'meta', 'exif', 'bars', 'find', 'quicklook') { Start-Process $exe -PassThru -ArgumentList '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
-    foreach ($t in 'resize', 'look', 'look2', 'look3', 'look4', 'look5', 'look6', 'tray', 'menus') { Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 55, "`"$exe`"", '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
+    foreach ($t in 'resize', 'look', 'look2', 'look3', 'look4', 'look5', 'look6', 'look7', 'tray', 'menus') { Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 55, "`"$exe`"", '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
     # The Git test comes in six parts, on repositories it makes itself.
     foreach ($i in 1..6) { $env:TANDEM_PART = $i; Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 75, "`"$exe`"", '--test', "`"$PSScriptRoot\git.js`"", '--data', "`"$work\data\git$i`"" }
     # The console test comes in four parts that don't depend on each other.
