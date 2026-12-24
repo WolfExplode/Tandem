@@ -83,7 +83,7 @@ const D = F + '\\Menus', BIN = 'shell:RecycleBinFolder';
   });
   await step('tree and panels', async () => {
     app.act('tree'); await app.sleep(100); has('the tree', right(['tree']), 'Hide the folder tree'); app.act('tree');
-    app.test('command', 'Settings'); snap(); has('the bar of the bottom panel', right(['tip', 'Ctrl+J opens']), 'PowerShell', 'Command Prompt', 'Close all tools', 'Hide the bottom panel'); has('a tool', right(['exact', 'Close']), 'Close', 'Hide the bottom panel');
+    app.test('command', 'Settings'); snap(); has('the bar of the bottom panel', right(['tip', 'Ctrl+J opens']), 'PowerShell', 'Command Prompt', 'Close all tools', 'Hide the bottom panel'); has('a tool', right(['tip', 'Settings']), 'Close', 'Move tab to > Left panel', 'Move tab to > Its own window');
     right(['tip', 'Ctrl+J opens'], 'Close all tools'); await app.sleep(50); snap(); const none = app.test('right', ['zones']).filter(t => t); ok('nothing is without a menu', !none.length, none);
   });
   await step('the bin page', async () => {

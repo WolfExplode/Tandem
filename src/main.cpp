@@ -13,7 +13,13 @@ enum class Flat { Off, Grouped, Mixed, Files };
 struct Head { int y; int group; int count; };
 struct Spot { Flat flat = Flat::Off; int scroll = 0; wstring focus; };  // how a folder was left, for coming back to it
 struct TabGroup { int id; wstring name; COLORREF color; bool shut = false; int was = 0; };
+// A tab shows a folder or an app.
 struct Tab {
+    wstring app;                  // which app it is for, as its addon and title. "" = a folder
+    DockTab* in = nullptr;        // the app itself, once it is open
+    uint64_t used = 0;            // goes up each time a tab comes into view
+    bool raised = false;          // its dock came up for it, and goes again with it
+    bool isApp() const { return !app.empty(); }
     wstring path;                 // "" = drive list
     wstring results;              // title of a result list, "" when showing a folder
     vector<wstring> back, fwd;
@@ -52,9 +58,15 @@ struct Tab {
 struct Disk { wstring path; uint64_t free = 0, total = 0; ULONGLONG at = 0; bool busy = false; };
 struct Slot { RECT r; int tab, group; };  // a piece of the tab strip; tab is -1 for a group's label
 constexpr int ZOOM_BASE = 134, ZOOM_MIN = 47, ZOOM_MAX = 268;  // thumbnail sizes: 100%, 35% and 200%
+// A dock: tabs, and the one on show. It has a list for its folders, which they share.
 struct Pane {
     vector<std::unique_ptr<Tab>> tabs;
     int cur = 0;
+    bool on = false, shut = false;  // at the sides and the bottom: shown at all; collapsed to its tabs
+    int size = 240, tail = 0;       // how wide or tall it is; how much of its strip the buttons at the end take
+    const void* placed = nullptr;   // what was last put on show
+    RECT edgeR{};
+    Tab none;                       // stands in where there is no folder
     HWND list = nullptr;
     HANDLE change = nullptr, wait = nullptr;
     wstring watched;
@@ -77,7 +89,10 @@ struct Pane {
     Disk disk;
     Facts facts;
     std::shared_ptr<std::atomic<bool>> factStop = std::make_shared<std::atomic<bool>>(false);
-    Tab& t() { return *tabs[cur]; }
+    bool folder() const { return cur < (int)tabs.size() && !tabs[cur]->isApp(); }  // rather than an app
+    int last() const { int r = -1; for (int i = 0; i < (int)tabs.size(); i++) if (!tabs[i]->isApp() && (r < 0 || tabs[i]->used > tabs[r]->used)) r = i; return r; }
+    Tab& now() { return cur < (int)tabs.size() ? *tabs[cur] : none; }
+    Tab& t() { if (folder()) return *tabs[cur]; int i = last(); return i < 0 ? none : *tabs[i]; }  // the folder on show, or behind the app that is
 };
 struct Column { int id; wstring key, title; int w; bool right; int cb; };
 struct CodeAt { wstring file; int line = 0; };  // a place in an addon or script
@@ -91,7 +106,7 @@ struct Step { wstring label; Pairs moves; vector<wstring> made; vector<Edit> edi
 struct Detail { wstring label; int cb; };
 // A part of the details pane that an addon fills, asked for only while it is open.
 struct Section { wstring title; int when, rows; bool search; bool shown = false, loading = false; int token = 0; vector<vector<wstring>> have; wstring error, filter; };
-struct Zone { RECT r; wstring tip; std::function<void(bool)> click; std::function<void(POINT)> menu; std::function<void()> middle; bool hold = false; wstring drop; std::function<void(POINT)> pull; };  // drop: the folder that files let go here end up in. pull: what dragging it away does, given where the mouse is on the screen
+struct Zone { RECT r; wstring tip; std::function<void(bool)> click; std::function<void(POINT)> menu; std::function<void()> middle; bool hold = false; wstring drop; };  // drop: the folder that files let go here end up in. pull: what dragging it away does, given where the mouse is on the screen
 
 namespace C {
 COLORREF bg = RGB(22, 24, 28), bar = RGB(30, 33, 38), line = RGB(52, 57, 65), text = RGB(228, 231, 235), dim = RGB(146, 153, 163),
@@ -109,11 +124,13 @@ J setJ = J::Object();
 HINSTANCE hInst;
 HWND wnd, edit, tree, con, tipWnd;
 HWND lineEdit, tileEdit;  // edit is one of these: a single line, or a centered box that wraps, for names under pictures
-Pane P[2];
-int act = 0, dpi = 96;
-bool dual = true, showTree = false, showDetail = false, hidden = false, testMode = false;
+enum { MID, MID2, LEFT, RIGHT, BOTTOM, DOCKS };
+Pane P[DOCKS];
+int act = MID, before = MID2, solo = MID, dpi = 96;  // act: the dock whose folder is in use. before: the one used before it. solo: the middle one to show when there is only one
+bool dual = true, hidden = false, testMode = false;
 double split = 0.5;
-int treeW = 220, detailW = 240, nextGen = 1;
+int nextGen = 1;
+uint64_t useCount = 0;
 HFONT fItalic, fUi, fSmall, fBold, fGlyph, fTool, fTiny, fMono, fMonoBold;
 wstring dataDir, addonDir, toastText;
 CodeAt toastAt;  // what a click on the message opens
@@ -134,10 +151,9 @@ int searchCb = 0, searchMenu = 0, nextCol = 100, testPick = 0;
 bool testMenus = false;
 wstring testPickName, testAnswer;
 wstring searchHint, searchText;
-RECT searchR{}, detailR{}, sideR{}, splitR{};
+RECT searchR{}, splitR{}, middleR{};
 std::unique_ptr<Script> js;
 vector<std::shared_ptr<Run>> runs;
-std::shared_ptr<Run> shown;
 int nextRun = 1, evId = 100;
 std::map<int, int> evWait;
 vector<Step> steps;  // what can be undone, newest last
@@ -165,12 +181,21 @@ HANDLE addonWait = nullptr, addonChange = nullptr;
 
 int S(int v) { return MulDiv(v, dpi, 96); }
 Pane& A() { return P[act]; }
+bool DockUp(int i) { return i <= MID2 ? dual || i == solo : P[i].on && !P[i].tabs.empty(); }  // there, if only its tabs
+bool DockOpen(int i) { return DockUp(i) && (i <= MID2 || !P[i].shut); }
+bool Browsing(int i) { return DockOpen(i) && P[i].folder(); }  // a folder is on show in it
+void Use(int i) { if (i <= MID2) solo = i; if (i != act) { before = act; act = i; } }
+// The other pane: the folder on screen that was in use before this one.
+int Other() {
+    if (before != act && Browsing(before)) return before;
+    for (int i = 0; i < DOCKS; i++) if (i != act && Browsing(i)) return i;
+    return act == MID ? MID2 : act == MID2 ? MID : solo;
+}
 int Width(const RECT& r) { return r.right - r.left; }
 int Height(const RECT& r) { return r.bottom - r.top; }
 void InfoRedraw();
 void EditAt(const CodeAt& s);
 void InfoSync(bool force = false);
-void PlaceInfo();
 void SyncSections();
 void SaveEdits(const wstring& label, vector<Edit> edits, std::function<void(const vector<wstring>&)> done = nullptr, bool undoing = false);
 void Redraw() { InfoRedraw(); InvalidateRect(wnd, nullptr, FALSE); for (auto& p : P) InvalidateRect(p.list, nullptr, FALSE); }
@@ -183,7 +208,8 @@ void Toast(const wstring& t) {
 wstring Full(const Tab& t, const Entry& e) { return At(t.path, e); }
 bool IsDrives(const Tab& t) { return t.path.empty() && t.results.empty(); }
 bool DriveTiles(const Tab& t) { return IsDrives(t) && t.thumbs; }
-wstring Title(const Tab& t) { return !t.results.empty() ? t.results : !t.name.empty() ? t.name : t.path.empty() ? L"This PC" : Leaf(t.path); }
+wstring AppTitle(const Tab& t);
+wstring Title(const Tab& t) { return t.isApp() ? AppTitle(t) : !t.results.empty() ? t.results : !t.name.empty() ? t.name : t.path.empty() ? L"This PC" : Leaf(t.path); }
 void Fire(const wchar_t* ev, J arg = J(), J more = J()) {
     if (!js) return;
     auto cbs = events[ev];
@@ -402,7 +428,7 @@ Thumb* GetThumb(const wstring& path, const Entry& e, int px) {
             }
             for (auto& p : P) InvalidateRect(p.list, nullptr, FALSE);
             ViewsRedraw();
-            if (showDetail) InfoRedraw();
+            InfoRedraw();
         });
     });
     return nullptr;
@@ -753,7 +779,7 @@ void PaintList(Pane& p, HDC dc, RECT rc) {
 }
 #include "pictures.h"
 // What the entries of the built-in menus do.
-const std::map<int, const wchar_t*> kMenuActs{ { 1, L"details" }, { 2, L"thumbs-on" }, { 4, L"hidden" }, { 5, L"dual" }, { 6, L"tree" }, { 7, L"detail" }, { 8, L"output" }, { 53, L"bottom" }, { 30, L"newfolder" }, { 31, L"rename" }, { 32, L"copy-other" }, { 33, L"move-other" },
+const std::map<int, const wchar_t*> kMenuActs{ { 1, L"details" }, { 2, L"thumbs-on" }, { 4, L"hidden" }, { 5, L"dual" }, { 6, L"tree" }, { 7, L"detail" }, { 8, L"output" }, { 53, L"bottom" }, { 55, L"left" }, { 56, L"right" }, { 30, L"newfolder" }, { 31, L"rename" }, { 32, L"copy-other" }, { 33, L"move-other" },
     { 34, L"undo" }, { 35, L"new-addon" }, { 36, L"addons" }, { 37, L"reload" }, { 40, L"all" }, { 41, L"invert" }, { 42, L"properties" }, { 43, L"newtab" }, { 44, L"reopen" }, { 3, L"pics" }, { 9, L"list" }, { 11, L"checks" }, { 12, L"grid" }, { 13, L"view-default" }, { 14, L"view-reset" }, { 45, L"undo-list" }, { 47, L"customize" }, { 46, L"history" }, { 50, L"keys" }, { 51, L"guide" }, { 52, L"restart" }, { 54, L"quit" } };
 // Gives menu entries their icons. Windows' own entries keep theirs.
 void Decorate(HMENU m, bool top = true) {
@@ -871,7 +897,7 @@ template <class F> void Buffered(HWND h, HDC dc, F f) {
     DeleteObject(b);
     DeleteDC(m);
 }
-#include "bottom.h"
+#include "docks.h"
 bool Elevated();
 #include "console.h"
 void PaintBars(HDC dc, RECT rc);
@@ -891,12 +917,12 @@ void PaintMain(HDC dc, RECT rc) {
     Fill(dc, rc, C::bg);
     auto isHot = Hot;
     PaintBars(dc, rc);
-    for (int i = 0; i < (dual ? 2 : 1); i++) {
-        int pi = dual ? i : act;
+    for (int pi = 0; pi < DOCKS; pi++) if (DockUp(pi)) {
         Pane& p = P[pi];
         Tab& t = p.t();
-        bool on = pi == act;
+        bool on = pi == act, pair = dual && pi <= MID2;
         PaintStrip(dc, pi);
+        if (!Browsing(pi)) continue;
         // path row
         Fill(dc, p.pathR, C::field);
         int px = p.pathR.left + S(2);
@@ -913,30 +939,32 @@ void PaintMain(HDC dc, RECT rc) {
         mini(L"\uE74A", L"Up (Backspace)", !t.path.empty(), [pi](bool) { Go(P[pi], Parent(P[pi].t().path)); }, -1, nullptr, [pi](POINT q) { PlaceMenu(pi, Parent(P[pi].t().path), q); });
         mini(L"\uE72C", L"Refresh (F5)", true, [pi](bool) { Load(P[pi], P[pi].t()); }, -1, nullptr, [pi](POINT q) { PathMenu(pi, q); });
         int rx = p.pathR.right - S(29);
-        mini(L"\uE711", L"Close this pane", dual, [pi](bool) { act = 1 - pi; Do(L"dual"); }, rx, nullptr, SplitMenu);
-        mini(L"\uE8AB", L"Swap the two panes", dual, [](bool) { Do(L"swap"); }, rx - S(27), nullptr, SplitMenu);
-        mini(L"\uE8C8", L"Open this folder in the other pane", dual, [pi](bool) { Go(P[1 - pi], P[pi].t().path); }, rx - S(54), nullptr, SplitMenu);
-        RECT box{ px + S(4), p.pathR.top + S(3), rx - S(59), p.pathR.bottom - S(3) }, places{ box.right - S(24), box.top + 1, box.right - 1, box.bottom - 1 };
+        if (pi <= MID2) {
+            mini(L"\uE711", L"Close this pane", pair, [pi](bool) { Use(1 - pi); Do(L"dual"); }, rx, nullptr, SplitMenu);
+            mini(L"\uE8AB", L"Swap the two panes", pair, [](bool) { Do(L"swap"); }, rx - S(27), nullptr, SplitMenu);
+            mini(L"\uE8C8", L"Open this folder in the other pane", pair, [pi](bool) { Go(P[1 - pi], P[pi].t().path); }, rx - S(54), nullptr, SplitMenu);
+        }
+        RECT box{ px + S(4), p.pathR.top + S(3), pi <= MID2 ? rx - S(59) : p.pathR.right - S(4), p.pathR.bottom - S(3) }, places{ box.right - S(24), box.top + 1, box.right - 1, box.bottom - 1 };
         Round(dc, box, S(5), on ? C::bg : C::field, edMode == Ed::Path && edPane == pi ? C::accent : isHot(box) ? C::dim : C::line);
         if (t.results.empty()) ImageList_Draw(SmallIcons(), PathIcon(t.path), dc, box.left + S(6), box.top + (Height(box) - S(16)) / 2, ILD_TRANSPARENT);
         else Text(dc, t.visits ? L"\uE81C" : t.bin ? L"\uE74D" : L"\uE721", { box.left + S(6), box.top, box.left + S(26), box.bottom }, fGlyph, C::accent);
         RECT crumbs{ box.left + S(26), box.top + 1, box.right - S(26), box.bottom - 1 };
         if (isHot(places)) Round(dc, places, S(4), C::hot);
         Text(dc, L"\uE70D", places, fTiny, C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        AddZone(places, L"Recent folders, drives and the history", [pi, box](bool) { act = pi; POINT q{ box.left, box.bottom }; ClientToScreen(wnd, &q); PlacesMenu(P[pi], q); }, [pi](POINT q) { act = pi; PlacesMenu(P[pi], q); });
+        AddZone(places, L"Recent folders, drives and the history", [pi, box](bool) { Use(pi); POINT q{ box.left, box.bottom }; ClientToScreen(wnd, &q); PlacesMenu(P[pi], q); }, [pi](POINT q) { Use(pi); PlacesMenu(P[pi], q); });
         if (t.flat != Flat::Off) {  // says so, and turns it off
             const wchar_t* s = t.flat == Flat::Mixed ? L"Flat, one list" : t.flat == Flat::Files ? L"Flat, files only" : L"Flat view";
             RECT chip{ crumbs.right - TextW(dc, s, fSmall) - S(32), box.top + S(3), crumbs.right, box.bottom - S(3) }, x{ chip.right - S(20), chip.top, chip.right, chip.bottom };
             Round(dc, chip, S(4), C::sel);
             Text(dc, s, { chip.left + S(8), chip.top, chip.right - S(20), chip.bottom }, fSmall, C::hotText);
             Text(dc, L"\uE8BB", x, fTiny, isHot(x) ? C::text : C::hotText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            auto menu = [pi](POINT q) { act = pi; Popup(L"flat", q); };
+            auto menu = [pi](POINT q) { Use(pi); Popup(L"flat", q); };
             AddZone(chip, L"This lists everything inside the folder and its subfolders. Click to choose how.", [menu, chip](bool) { POINT q{ chip.left, chip.bottom }; ClientToScreen(wnd, &q); menu(q); }, menu);
             AddZone(x, L"Back to the normal list (Ctrl+B)", [pi](bool) { SetFlat(P[pi], Flat::Off); }, menu);
             crumbs.right = chip.left - S(6);
         }
-        AddZone({ box.left + S(3), box.top, box.left + S(25), box.bottom }, L"Drag this onto a toolbar, a folder or another program", [pi](bool) { act = pi; Do(L"path"); }, [pi](POINT q) { PathMenu(pi, q); });
-        AddZone(crumbs, L"Click to type a path (Alt+D)", [pi](bool) { act = pi; Do(L"path"); }, [pi](POINT q) { PathMenu(pi, q); });
+        AddZone({ box.left + S(3), box.top, box.left + S(25), box.bottom }, L"Drag this onto a toolbar, a folder or another program", [pi](bool) { Use(pi); Do(L"path"); }, [pi](POINT q) { PathMenu(pi, q); });
+        AddZone(crumbs, L"Click to type a path (Alt+D)", [pi](bool) { Use(pi); Do(L"path"); }, [pi](POINT q) { PathMenu(pi, q); });
         if (!(edMode == Ed::Path && edPane == pi)) {
             vector<std::pair<wstring, wstring>> seg;
             if (!t.results.empty()) seg.push_back({ t.results, t.path });
@@ -964,14 +992,14 @@ void PaintMain(HDC dc, RECT rc) {
                 RECT r{ cx, crumbs.top, std::min<int>(cx + w, crumbs.right), crumbs.bottom };
                 if (isHot(r)) Round(dc, r, S(4), C::hot);
                 Text(dc, seg[k].first, { r.left + S(4), r.top, r.right, r.bottom }, ghost ? fItalic : fUi, ghost ? isHot(r) ? C::dim : Mix(C::field, C::dim, .65) : on ? C::text : C::dim);
-                AddZone(r, seg[k].second, [pi, d = seg[k].second, res = !t.results.empty()](bool ctrl) { act = pi; if (res) return; if (ctrl) NewTab(P[pi], d, false); else Go(P[pi], d); }, [pi, d = seg[k].second, res = !t.results.empty()](POINT q) { if (res) PathMenu(pi, q); else PlaceMenu(pi, d, q); }, [pi, d = seg[k].second] { NewTab(P[pi], d, false); });
+                AddZone(r, seg[k].second, [pi, d = seg[k].second, res = !t.results.empty()](bool ctrl) { Use(pi); if (res) return; if (ctrl) NewTab(P[pi], d, false); else Go(P[pi], d); }, [pi, d = seg[k].second, res = !t.results.empty()](POINT q) { if (res) PathMenu(pi, q); else PlaceMenu(pi, d, q); }, [pi, d = seg[k].second] { NewTab(P[pi], d, false); });
                 zones.back().drop = seg[k].second;
                 cx += w;
                 if (k + 1 < seg.size() || (!t.path.empty() && t.results.empty())) {
                     RECT ar{ cx, crumbs.top, cx + S(14), crumbs.bottom };
                     if (isHot(ar)) Round(dc, ar, S(4), C::hot);
                     Text(dc, L"\uE76C", { cx, crumbs.top + S(1), cx + S(14), crumbs.bottom }, fTiny, k + 1 >= real && real < seg.size() ? Mix(C::field, C::dim, .65) : C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                    if (t.results.empty()) AddZone(ar, L"Folders inside " + seg[k].first, [pi, ar, d = seg[k].second](bool) { POINT q{ ar.left, ar.bottom }; ClientToScreen(wnd, &q); act = pi; FolderMenu(P[pi], d, q); }, [pi, d = seg[k].second](POINT q) { PlaceMenu(pi, d, q); });
+                    if (t.results.empty()) AddZone(ar, L"Folders inside " + seg[k].first, [pi, ar, d = seg[k].second](bool) { POINT q{ ar.left, ar.bottom }; ClientToScreen(wnd, &q); Use(pi); FolderMenu(P[pi], d, q); }, [pi, d = seg[k].second](POINT q) { PlaceMenu(pi, d, q); });
                 }
                 cx += S(14);
             }
@@ -1021,7 +1049,7 @@ void PaintMain(HDC dc, RECT rc) {
             RECT r{ rgt - w, top, rgt, bot };
             bool on = b->click && Hot(r);
             Text(dc, b->text, r, fSmall, on ? C::hotText : b->click ? C::accent : C::dim);
-            if (b->click || !b->tip.empty()) AddZone(r, b->tip.empty() ? b->text : b->tip, b->click ? std::function<void(bool)>([pi, c = b->click](bool) { act = pi; if (js) js->Call(c, J::Array().push(P[pi].t().path)); }) : nullptr, [pi, s = b->text](POINT q) { StatusMenu(pi, s, q); });
+            if (b->click || !b->tip.empty()) AddZone(r, b->tip.empty() ? b->text : b->tip, b->click ? std::function<void(bool)>([pi, c = b->click](bool) { Use(pi); if (js) js->Call(c, J::Array().push(P[pi].t().path)); }) : nullptr, [pi, s = b->text](POINT q) { StatusMenu(pi, s, q); });
             rgt -= w + S(14);
         }
         if (GetTickCount64() - sc.at > 5000 && !statusCbs.empty()) {
@@ -1044,8 +1072,7 @@ void PaintMain(HDC dc, RECT rc) {
         }
     }
     if (dual) Fill(dc, splitR, C::line);
-    if (showDetail) Fill(dc, sideR, C::line);
-    if (dockOn) PaintDockBar(dc, isHot);
+    for (int i : { LEFT, RIGHT }) if (DockUp(i)) Fill(dc, P[i].edgeR, C::line);
     PaintBarDrag(dc, rc);
     if (!toastText.empty()) {
         int w = std::min(TextW(dc, toastText, fUi) + S(32), S(560));
@@ -1061,30 +1088,8 @@ void Layout() {
     RECT r;
     GetClientRect(wnd, &r);
     if (r.right < 10) return;
-    int top = BarsH(), bottom = r.bottom;
-    PlaceDock(r, bottom);
-    int l = 0, rr = r.right;
-    if (showTree) { MoveWindow(tree, 0, top, S(treeW), bottom - top, TRUE); l = S(treeW) + 1; }
-    ShowWindow(tree, showTree ? SW_SHOWNA : SW_HIDE);
-    if (showDetail) {
-        rr -= std::min(S(detailW), Width(r) / 2);
-        sideR = { rr, top, rr + S(4), bottom };
-        detailR = { sideR.right, top, r.right, bottom };
-    }
-    PlaceInfo();
-    int gap = S(4), mid = l + (int)((rr - l) * split);
-    splitR = { mid - gap / 2, top, mid + gap / 2, bottom };
-    for (int i = 0; i < 2; i++) {
-        Pane& p = P[i];
-        bool vis = dual || i == act;
-        p.rc = !dual ? RECT{ l, top, rr, bottom } : i == 0 ? RECT{ l, top, splitR.left, bottom } : RECT{ splitR.right, top, rr, bottom };
-        p.tabsR = { p.rc.left, top, p.rc.right, top + S(30) };
-        p.pathR = { p.rc.left, p.tabsR.bottom, p.rc.right, p.tabsR.bottom + S(30) };
-        p.statR = { p.rc.left, bottom - S(26), p.rc.right, bottom };
-        if (vis) SetWindowPos(p.list, nullptr, p.rc.left, p.pathR.bottom, Width(p.rc), p.statR.top - p.pathR.bottom, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
-        ShowWindow(p.list, vis ? SW_SHOWNA : SW_HIDE);
-        if (!p.tabs.empty()) Arrange(p);
-    }
+    r.top = BarsH();
+    PlaceDocks(r);
     Redraw();
     // Paint now: while a divider is being dragged, queued painting would lag behind.
     if (IsWindowVisible(wnd)) RedrawWindow(wnd, nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
@@ -1461,14 +1466,13 @@ vector<wstring> AddonNames();
 #include "resident.h"
 #include "quiet.h"
 #include "edit.h"
-#include "dock.h"
+#include "panel.h"
 #include "undock.h"
 #include "info.h"
 #include "history.h"
 #include "bin.h"
 #include "strip.h"
 #include "bars.h"
-void PlaceInfo() { if (!I.h) return; if (showDetail) SetWindowPos(I.h, nullptr, detailR.left, detailR.top, Width(detailR), Height(detailR), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS); ShowWindow(I.h, showDetail ? SW_SHOWNA : SW_HIDE); }
 
 #include "commands.h"
 #include "drag.h"
@@ -1494,10 +1498,18 @@ bool HandleKey(const MSG& m) {
     if (m.message != WM_KEYDOWN && m.message != WM_SYSKEYDOWN) return false;
     if (m.hwnd != wnd && !IsChild(wnd, m.hwnd)) return false;
     int k = (int)m.wParam | (GetKeyState(VK_CONTROL) < 0 ? K_CTRL : 0) | (GetKeyState(VK_SHIFT) < 0 ? K_SHIFT : 0) | (GetKeyState(VK_MENU) < 0 ? K_ALT : 0);
-    if (k == (K_CTRL | VK_OEM_3)) { Do(L"output"); if (ConsoleUp()) SetFocus(ConWnd()); return true; }
+    if (k == (K_CTRL | VK_OEM_3)) { Do(L"output"); if (int i = ConsoleDock(); i >= 0) FocusDock(i); return true; }
     auto run = RunAt(m.hwnd);
     if (run && ConLive(*run)) return false;  // the program gets every other key
     if (k == (K_CTRL | 'J') && std::none_of(commands.begin(), commands.end(), [&](auto& c) { return c.key == k; })) { Do(L"bottom"); return true; }
+    if ((k & K_CTRL) && ((k & 0xFF) == VK_TAB || (k & 0xFF) == VK_PRIOR || (k & 0xFF) == VK_NEXT)) {  // through the tabs of the dock the keyboard is in
+        int i = DockOf(m.hwnd);
+        if (i < 0) i = act;
+        NextTab(P[i], (k & 0xFF) == VK_PRIOR || ((k & 0xFF) == VK_TAB && (k & K_SHIFT)) ? -1 : 1);
+        if (P[i].folder()) { Use(i); FolderPicked(); }
+        FocusDock(i);
+        return true;
+    }
     bool typing = m.hwnd == edit || m.hwnd == con || run || m.hwnd == tree || ToolOf(m.hwnd) || IsChild(I.h, m.hwnd);
     if (m.hwnd == edit && edMode == Ed::Rename && m.wParam == VK_F2) return false;
     if (m.hwnd == tree && (m.wParam == VK_F2 || m.wParam == VK_DELETE)) return false;  // never act on files the keyboard isn't pointing at
@@ -1513,8 +1525,6 @@ bool HandleKey(const MSG& m) {
                  { L"Alt+D", L"path" }, { L"Alt+Left", L"back" }, { L"Alt+Right", L"forward" }, { L"Alt+Up", L"up" }, { L"Alt+Enter", L"properties" }, { L"Ctrl+Shift+R", L"reload" }, { L"Ctrl+B", L"flat" }, { L"Ctrl+Shift+H", L"history" }, { L"Ctrl+K", L"palette" }, { L"Ctrl+E", L"edit-details" }, { L"Alt+0", L"rate0" }, { L"Alt+1", L"rate1" }, { L"Alt+2", L"rate2" }, { L"Alt+3", L"rate3" }, { L"Alt+4", L"rate4" }, { L"Alt+5", L"rate5" } }) r[ParseKey(x.first)] = x.second;
         return r;
     }();
-    if (((k & 0xFF) == VK_PRIOR || (k & 0xFF) == VK_NEXT) && (k & K_CTRL)) { NextTab(A(), (k & 0xFF) == VK_PRIOR ? -1 : 1); return true; }
-    if ((k & 0xFF) == VK_TAB && (k & K_CTRL)) { NextTab(A(), k & K_SHIFT ? -1 : 1); return true; }
     auto it = keys.find(k);
     if (it == keys.end()) return false;
     Do(it->second);
@@ -1549,7 +1559,7 @@ void TreeAdd(HTREEITEM parent, const wstring& name, bool drive, const wstring& f
 
 // Opens the tree at the folder shown in the active pane.
 void TreeSync() {
-    if (!showTree || A().t().path.empty() || !A().t().results.empty()) return;
+    if (!Seen(treeTab) || A().t().path.empty() || !A().t().results.empty()) return;
     wstring want = A().t().path;
     if (SameText(TreePath(TreeView_GetSelection(tree)), want)) return;
     vector<wstring> up;
@@ -1573,14 +1583,20 @@ void SaveSoon() { if (!testMode) SetTimer(wnd, 9, 15000, nullptr); }  // a crash
 void SaveSession() {
     SaveHistory();
     J j, ps = J::Array();
-    for (auto& p : P) { J q, ts = J::Array(); for (auto& t : p.tabs) ts.push(TabJ(*t)); ps.push(q.set(L"cur", p.cur).set(L"tabs", ts).set(L"zoom", ZoomPercent(p.thumbPx))); }
+    // Programs end with Tandem, so their tabs aren't kept.
+    for (auto& p : P) {
+        J q, ts = J::Array();
+        int cur = 0;
+        for (int i = 0; i < (int)p.tabs.size(); i++) if (p.tabs[i]->app != L"|program") { if (i <= p.cur) cur = (int)ts.a.size(); ts.push(TabJ(*p.tabs[i])); }
+        ps.push(q.set(L"cur", cur).set(L"tabs", ts).set(L"zoom", ZoomPercent(p.thumbPx)).set(L"on", J(p.on)).set(L"shut", J(p.shut)).set(L"size", p.size));
+    }
     WINDOWPLACEMENT wp{ sizeof wp };
     GetWindowPlacement(wnd, &wp);
     J r = J::Array();
     r.push((int)wp.rcNormalPosition.left).push((int)wp.rcNormalPosition.top).push((int)wp.rcNormalPosition.right).push((int)wp.rcNormalPosition.bottom);
     J ww = J::Object();
     for (auto& x : widths) ww.set(x.first.c_str(), x.second);
-    j.set(L"widths", ww).set(L"panes", ps).set(L"active", act).set(L"dual", J(dual)).set(L"tree", J(showTree)).set(L"details", J(showDetail)).set(L"sideWidth", detailW).set(L"bottomHeight", dockH).set(L"bottom", DockState()).set(L"floats", floatsJ).set(L"settings", setJ).set(L"used", [] { J u = J::Object(); for (auto& x : usedValues) u.set(x.first.c_str(), ToJ(x.second)); return u; }()).set(L"hidden", J(hidden)).set(L"split", split).set(L"window", r).set(L"max", J(openMax || wp.showCmd == SW_SHOWMAXIMIZED)).set(L"addonsOff", offJ).set(L"views", viewsJ);
+    j.set(L"widths", ww).set(L"panes", ps).set(L"active", act).set(L"solo", solo).set(L"dual", J(dual)).set(L"tools", ToolsJ()).set(L"floats", floatsJ).set(L"settings", setJ).set(L"used", [] { J u = J::Object(); for (auto& x : usedValues) u.set(x.first.c_str(), ToJ(x.second)); return u; }()).set(L"hidden", J(hidden)).set(L"split", split).set(L"window", r).set(L"max", J(openMax || wp.showCmd == SW_SHOWMAXIMIZED)).set(L"addonsOff", offJ).set(L"views", viewsJ);
     WriteAll(Join(dataDir, L"session.json"), U8(Dump(j, true)));
 }
 bool SavePng(HBITMAP b, const wstring& file) {
@@ -1615,12 +1631,12 @@ bool Snapshot(const wstring& file) {
     auto o = SelectObject(m, b);
     PaintMain(m, r);
     auto child = [&](HWND h, auto f) { RECT q; GetWindowRect(h, &q); MapWindowPoints(nullptr, wnd, (POINT*)&q, 2); HDC d = CreateCompatibleDC(s); RECT c{ 0, 0, Width(q), Height(q) }; HBITMAP x = CreateCompatibleBitmap(s, c.right, c.bottom); auto oo = SelectObject(d, x); Fill(d, c, C::field); f(d, h); BitBlt(m, q.left, q.top, c.right, c.bottom, d, 0, 0, SRCCOPY); SelectObject(d, oo); DeleteObject(x); DeleteDC(d); };
-    for (int i = 0; i < 2; i++) if (dual || i == act) child(P[i].list, [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintList(P[i], d, c); });
     auto print = [](HDC d, HWND h) { SendMessageW(h, WM_PRINT, (WPARAM)d, PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND); };
-    if (showTree) child(tree, print);
-    if (ConsoleUp()) child(ConWnd(), [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintConsole(d, c, shown.get()); });
-    if (DockUp() && front) child(front->h, print);
-    if (showDetail) child(I.h, [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintInfo(d, c); if (!I.key.empty()) { DrainUI(); RECT e; GetWindowRect(I.edit, &e); MapWindowPoints(nullptr, h, (POINT*)&e, 2); SetViewportOrgEx(d, e.left, e.top, nullptr); print(d, I.edit); SetViewportOrgEx(d, 0, 0, nullptr); } });
+    for (int i = 0; i < DOCKS; i++) if (Browsing(i)) child(P[i].list, [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintList(P[i], d, c); });
+        else if (Held x = HeldIn(DockOpen(i) ? AppIn(i) : nullptr); !x.tab()) continue;
+        else if (IsConsole(x.tab())) child(x.tab()->h, [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintConsole(d, c, x.r.get()); });
+        else if (x.own == &I) child(I.h, [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintInfo(d, c); if (!I.key.empty()) { DrainUI(); RECT e; GetWindowRect(I.edit, &e); MapWindowPoints(nullptr, h, (POINT*)&e, 2); SetViewportOrgEx(d, e.left, e.top, nullptr); print(d, I.edit); SetViewportOrgEx(d, 0, 0, nullptr); } });
+        else child(x.tab()->h, print);
     if (pal.h) { RECT c; GetClientRect(pal.h, &c); HDC d = CreateCompatibleDC(s); HBITMAP x = CreateCompatibleBitmap(s, c.right, c.bottom); auto oo = SelectObject(d, x); PaintPal(d, c); SetViewportOrgEx(d, S(38), S(13), nullptr); print(d, pal.edit); SetViewportOrgEx(d, 0, 0, nullptr); BitBlt(m, (r.right - c.right) / 2, S(60), c.right, c.bottom, d, 0, 0, SRCCOPY); SelectObject(d, oo); DeleteObject(x); DeleteDC(d); }
     SelectObject(m, o);
     bool ok = SavePng(b, file);
@@ -1647,12 +1663,11 @@ void MakeFonts() {
     ExitProcess(0);  // worker threads may still be inside a slow drive
 }
 LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    static int dragSplit = 0;  // 1 between the panes, 2 the side column, 3 the bottom panel
-    static int dockWas = 0;     // how tall the bottom panel was before its edge was dragged
-    static int dockGrab = 0;    // how far above the panel the dragged edge is
+    static int dragEdge = -1;   // the dock whose edge is being dragged, as EdgeAt has it
+    static int dockWas = 0;     // how large it was before
+    static int dockGrab = 0;    // how far outside the dock it was taken hold of
     static int crumbDrag = -1;  // the pane whose folder is being dragged out of its path box
     static POINT downAt{};
-    static std::function<void(POINT)> pull;  // what dragging the pressed tab off the bottom panel does
     POINT q{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
     auto zoneAt = [&](POINT p) { for (int i = (int)zones.size() - 1; i >= 0; i--) if (PtInRect(&zones[i].r, p)) return i; return -1; };
     static bool menuNew = false;
@@ -1685,8 +1700,8 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == 7) InfoSync();
         if (w == 8) { CheckUpdate(); SetTimer(h, 8, 2000, nullptr); }
         if (w == 9) SaveSession();
-        if (w == 20 || w == 21) Load(P[w - 20], P[w - 20].t());
-        if (w == 10 || w == 11) {
+        if (w >= 20 && w < 20 + DOCKS) Load(P[w - 20], P[w - 20].t());
+        if (w >= 10 && w < 10 + DOCKS) {
             Pane& p = P[w - 10];
             if (!p.change) return 0;
             if (p.wait) UnregisterWaitEx(p.wait, INVALID_HANDLE_VALUE);
@@ -1698,24 +1713,24 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Buffered(h, dc, PaintMain); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
-    case WM_CAPTURECHANGED: if (TD.on || BD.on) { TD = {}; BD = {}; TidyGroups(); InvalidateRect(h, nullptr, FALSE); } return 0;
+    case WM_CAPTURECHANGED: if (TD.on || BD.on) { TD = {}; Light(nullptr, nullptr); BD = {}; TidyGroups(); InvalidateRect(h, nullptr, FALSE); } return 0;
     case WM_SIZE: if (w != SIZE_MINIMIZED) { EndEdit(false); Layout(); } return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = { S(640), S(360) }; return 0;
     case WM_DPICHANGED: { dpi = HIWORD(w); MakeFonts(); auto* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, Width(*r), Height(*r), SWP_NOZORDER); Layout(); for (HWND f : frames) PlaceFrame(f); return 0; }
-    case WM_SETFOCUS: SetFocus(A().list); return 0;
+    case WM_SETFOCUS: FocusHome(); return 0;
     case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE) PostUI([] { Fire(L"focus"); }); break;
-    case WM_SETCURSOR: { POINT c; GetCursorPos(&c); ScreenToClient(h, &c); if ((HWND)w == h && ((dual && PtInRect(&splitR, c)) || (showDetail && PtInRect(&sideR, c)))) { SetCursor(LoadCursor(nullptr, IDC_SIZEWE)); return TRUE; } if ((HWND)w == h && DockEdge(c) >= 0) { SetCursor(LoadCursor(nullptr, IDC_SIZENS)); return TRUE; } break; }
+    case WM_SETCURSOR: { POINT c; GetCursorPos(&c); ScreenToClient(h, &c); if (int i = (HWND)w == h ? EdgeAt(c) : -1; i >= 0) { SetCursor(LoadCursor(nullptr, i == BOTTOM ? IDC_SIZENS : IDC_SIZEWE)); return TRUE; } break; }
     case WM_LBUTTONDOWN: {
-        dragSplit = dual && PtInRect(&splitR, q) ? 1 : showDetail && PtInRect(&sideR, q) ? 2 : DockEdge(q) >= 0 ? 3 : 0;
-        if (dragSplit) { dockWas = dockH; dockGrab = std::max(0, DockEdge(q)); SetCapture(h); return 0; }
+        dragEdge = EdgeAt(q, &dockGrab);
+        if (dragEdge == LEFT) dockGrab = q.x - P[LEFT].rc.right; else if (dragEdge == RIGHT) dockGrab = P[RIGHT].rc.left - q.x;
+        if (dragEdge >= 0) { dockWas = P[dragEdge].size; SetCapture(h); return 0; }
         StripDown(q);
         crumbDrag = -1;
-        for (int i = 0; i < 2; i++) if ((dual || i == act) && q.y >= P[i].pathR.top && q.y < P[i].pathR.bottom && q.x >= P[i].pathR.left + S(114) && q.x < P[i].pathR.left + S(136) && P[i].t().results.empty() && !P[i].t().path.empty()) crumbDrag = i;
+        for (int i = 0; i < DOCKS; i++) if (Browsing(i) && q.y >= P[i].pathR.top && q.y < P[i].pathR.bottom && q.x >= P[i].pathR.left + S(114) && q.x < P[i].pathR.left + S(136) && P[i].t().results.empty() && !P[i].t().path.empty()) crumbDrag = i;
         downAt = q;
         if (BarDown(q)) { holdZone = -1; SetCapture(h); return 0; }
         int z = zoneAt(q);
         holdZone = z; holdFired = false;
-        pull = z >= 0 ? zones[z].pull : nullptr;
         SendMessageW(tipWnd, TTM_POP, 0, 0);
         SetCapture(h);
         if (z >= 0 && zones[z].hold) SetTimer(h, 6, 450, nullptr);
@@ -1724,16 +1739,15 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONUP: {
         KillTimer(h, 6);
         crumbDrag = -1;
-        pull = nullptr;
-        bool ctrl = w & MK_CONTROL, moved = !dragSplit && (StripUp(ctrl) | BarUp(ctrl));  // before letting go of the mouse, which cancels a drag
+        bool ctrl = w & MK_CONTROL, moved = dragEdge < 0 && (StripUp(ctrl) | BarUp(ctrl));  // before letting go of the mouse, which cancels a drag
         if (GetCapture() == h) ReleaseCapture();
-        if (dragSplit) { dragSplit = 0; return 0; }
+        if (dragEdge >= 0) { dragEdge = -1; return 0; }
         if (moved) { holdZone = -1; InvalidateRect(h, nullptr, FALSE); return 0; }
         int z = zoneAt(q);
         static ULONGLONG lastBlank = 0;
-        for (int i = 0; i < 2; i++) if (z < 0 && (dual || i == act) && PtInRect(&P[i].tabsR, q)) {  // double-click beside the tabs opens one
+        for (int i = 0; i < DOCKS; i++) if (z < 0 && DockUp(i) && PtInRect(&P[i].tabsR, q)) {  // double-click beside the tabs opens one
             ULONGLONG now = GetTickCount64();
-            if (now - lastBlank < GetDoubleClickTime()) { lastBlank = 0; act = i; NewTab(P[i], P[i].t().path); } else lastBlank = now;
+            if (now - lastBlank < GetDoubleClickTime()) { lastBlank = 0; NewFolderTab(i); } else lastBlank = now;
             break;
         }
         if (!holdFired && z >= 0 && z == holdZone && zones[z].click) { auto f = zones[z].click; clickShift = w & MK_SHIFT; f(w & MK_CONTROL); clickShift = false; }
@@ -1741,20 +1755,11 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MBUTTONUP: { int z = zoneAt(q); if (z >= 0 && zones[z].middle) { auto f = zones[z].middle; f(); } return 0; }
-    case WM_RBUTTONUP: { int z = zoneAt(q); if (z >= 0 && zones[z].menu && !(dual && PtInRect(&splitR, q)) && !(showDetail && PtInRect(&sideR, q))) { auto f = zones[z].menu; ClientToScreen(h, &q); f(q); } else AreaMenu(q); return 0; }
+    case WM_RBUTTONUP: { int z = zoneAt(q); if (z >= 0 && zones[z].menu && EdgeAt(q) < 0) { auto f = zones[z].menu; ClientToScreen(h, &q); f(q); } else AreaMenu(q); return 0; }
     case WM_MENURBUTTONUP: PlaceInMenu((HMENU)l, (int)w); return 0;
     case WM_MOUSEMOVE: {
         if ((w & MK_LBUTTON) && StripMove(q, w & MK_CONTROL)) { KillTimer(h, 6); return 0; }
         if ((w & MK_LBUTTON) && BarMove(q, w & MK_CONTROL) && BD.on) { KillTimer(h, 6); SetCursor(LoadCursor(nullptr, BD.aim.bar < 0 && !customizing ? IDC_NO : IDC_ARROW)); return 0; }
-        if (pull && (w & MK_LBUTTON)) if (RECT r; GetClientRect(h, &r) && (q.y < dockBar.top - S(16) || q.y > dockBar.bottom + S(16) || q.x < 0 || q.x > r.right)) {
-            auto f = std::exchange(pull, nullptr);
-            holdZone = -1;
-            KillTimer(h, 6);
-            ReleaseCapture();
-            ClientToScreen(h, &q);
-            f(q);
-            return 0;
-        }
         if (crumbDrag >= 0 && (w & MK_LBUTTON) && abs(q.x - downAt.x) + abs(q.y - downAt.y) > S(8)) {
             wstring path = P[crumbDrag].t().path;
             crumbDrag = holdZone = -1;
@@ -1762,9 +1767,13 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (auto d = DataObject({ path })) { auto* s = new DropSource; DWORD fx; DoDragDrop(d.Get(), s, DROPEFFECT_COPY | DROPEFFECT_LINK, &fx); s->Release(); }
             return 0;
         }
-        if (dragSplit == 2) { RECT r; GetClientRect(h, &r); detailW = std::clamp(MulDiv(r.right - q.x, 96, dpi), 180, 1200); Layout(); return 0; }
-        if (dragSplit == 3) { RECT r; GetClientRect(h, &r); DragDock(MulDiv(r.bottom - q.y - dockGrab, 96, dpi), dockWas); return 0; }
-        if (dragSplit) { RECT r; GetClientRect(h, &r); int a = showTree ? S(treeW) : 0, b = showDetail ? sideR.left : r.right; split = std::clamp((q.x - a) / (double)(b - a), 0.15, 0.85); Layout(); return 0; }
+        if (dragEdge >= 0) {
+            RECT r;
+            GetClientRect(h, &r);
+            if (dragEdge == MID) { split = std::clamp((q.x - middleR.left) / (double)std::max(1, Width(middleR)), 0.15, 0.85); Layout(); }
+            else DragDock(dragEdge, MulDiv((dragEdge == LEFT ? q.x : dragEdge == RIGHT ? r.right - q.x : r.bottom - q.y) - dockGrab, 96, dpi), dockWas);
+            return 0;
+        }
         int z = zoneAt(q);
         if (z != hotZone) {
             hotZone = z;
@@ -1891,12 +1900,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     CreateDirectoryW(addonDir.c_str(), nullptr);
     if (HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) { using F = int(WINAPI*)(int); using G = void(WINAPI*)(); setAppMode = (F)GetProcAddress(ux, MAKEINTRESOURCEA(135)); flushMenus = (G)GetProcAddress(ux, MAKEINTRESOURCEA(136)); }
     if (ReadAll(Join(dataDir, L"addon-data.json"), raw)) { storeJ = Parse(W(raw)); if (storeJ.t != J::Obj) storeJ = J::Object(); }
-    dual = s[L"dual"].b(true); showTree = s[L"tree"].b(); showDetail = s[L"details"].b(); hidden = s[L"hidden"].b(); act = s[L"active"].i() ? 1 : 0;
+    dual = s[L"dual"].b(true); hidden = s[L"hidden"].b();
     split = std::clamp(s[L"split"].num(0.5), 0.15, 0.85);
     for (auto& x : s[L"widths"].o) widths[x.first] = std::clamp(x.second.i(90), 40, 1200);
     if (s[L"views"].t == J::Obj) viewsJ = s[L"views"];
     if (s[L"settings"].t == J::Obj) setJ = s[L"settings"];
-    detailW = std::clamp(s[L"sideWidth"].i(280), 180, 1200); dockH = std::clamp(s[L"bottomHeight"].i(s[L"consoleHeight"].i(240)), DOCK_MIN, 2000);
     LoadHistory(s[L"recent"].list());
     for (auto& x : s[L"used"].o) usedValues[x.first] = x.second.list();
     if (s[L"addonsOff"].t == J::Arr) offJ = s[L"addonsOff"]; else if (testMode) for (auto& n : AddonNames()) if (n.rfind(L"my-", 0) == 0) offJ.push(n);  // tests leave personal addons out
@@ -1917,7 +1925,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     wnd = g_ui = CreateWindowExW(0, wcMain, L"Tandem", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, r.left, r.top, Width(r), Height(r), nullptr, nullptr, inst, nullptr);
     dpi = GetDpiForWindow(wnd);
     DarkFrame(wnd);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < DOCKS; i++) {
         P[i].list = CreateWindowExW(0, L"TandemList", L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 10, 10, wnd, nullptr, inst, nullptr);
         SetWindowLongPtrW(P[i].list, GWLP_USERDATA, i);
         SetWindowTheme(P[i].list, L"DarkMode_Explorer", nullptr);
@@ -1940,6 +1948,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     g_queued = [] { Toast(L"Waiting for another copy to finish"); };
     for (HWND e : { lineEdit, tileEdit }) SetWindowSubclass(e, EditProc, 1, 0);
     tree = CreateWindowExW(0, WC_TREEVIEWW, L"", WS_CHILD | TVS_HASBUTTONS | TVS_FULLROWSELECT | TVS_SHOWSELALWAYS, 0, 0, 10, 10, wnd, nullptr, inst, nullptr);
+    treeTab.h = tree;
     SetWindowTheme(tree, L"DarkMode_Explorer", nullptr);
     TreeView_SetBkColor(tree, C::bg);
     TreeView_SetTextColor(tree, C::text);
@@ -1965,19 +1974,27 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, 0, prof);
     if (viewsJ.t == J::Null) viewsJ = J::Object();
     if (s.t != J::Obj) { J v; viewsJ.set(Lower(Join(prof, L"Downloads")).c_str(), v.set(L"sort", (int)C_DATE).set(L"desc", J(true)).set(L"thumbs", J(true)).set(L"groupBy", (int)C_DATE)); }
-    for (int i = 0; i < 2; i++) {
+    OldDocks(s);
+    for (int i = 0; i < DOCKS; i++) {
         const J& q = s[L"panes"].at(i);
         P[i].thumbPx = std::clamp(q[L"zoom"].t == J::Num ? ZoomPx(q[L"zoom"].i()) : std::max(ZOOM_BASE, q[L"thumb"].i()), ZOOM_MIN, ZOOM_MAX);  // older sessions kept pixels, from when 100% was smaller
-        for (auto& x : s[L"panes"].at(i)[L"tabs"].a) P[i].tabs.push_back(TabFrom(x));
-        if (P[i].tabs.empty()) { auto t = std::make_unique<Tab>(); t->path = Join(prof, i ? L"Documents" : L"Downloads"); ApplyView(*t); P[i].tabs.push_back(std::move(t)); }
-        P[i].cur = std::clamp(s[L"panes"].at(i)[L"cur"].i(), 0, (int)P[i].tabs.size() - 1);
+        P[i].on = q[L"on"].b(); P[i].shut = q[L"shut"].b();
+        P[i].size = std::clamp(q[L"size"].i(kDockSizes[i]), i == BOTTOM ? DOCK_MIN : SIDE_MIN, 2000);
+        for (auto& x : q[L"tabs"].a) P[i].tabs.push_back(TabFrom(x));
+        KeepFolder(i, Join(prof, i ? L"Documents" : L"Downloads"));
+        P[i].cur = std::clamp(q[L"cur"].i(), 0, std::max(0, (int)P[i].tabs.size() - 1));
+        if (i <= MID2 && !P[i].tabs.empty()) P[i].now().used = ++useCount;
     }
+    solo = s[L"solo"].i(s[L"active"].i()) == MID2 ? MID2 : MID;
+    act = std::clamp(s[L"active"].i(), 0, DOCKS - 1);
+    before = act == MID ? MID2 : MID;
+    FixAct();
     TidyGroups();
     LoadAddons();
     Layout();
-    for (auto& p : P) Load(p, p.t(), false);
-    RestoreDock(s[L"bottom"]);
-    SetFocus(A().list);  // a tool takes the keyboard when it opens
+    for (auto& p : P) if (p.last() >= 0) Load(p, p.t(), false);
+    RestoreTools(s[L"tools"]);
+    FocusHome();  // a tool takes the keyboard when it opens
     if (!openPath.empty()) NewTab(A(), openPath);
     addonChange = FindFirstChangeNotificationW(addonDir.c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
     if (addonChange != INVALID_HANDLE_VALUE) RegisterWaitForSingleObject(&addonWait, addonChange, OnAddonChange, nullptr, INFINITE, WT_EXECUTEONLYONCE);
@@ -1992,7 +2009,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
             ShowWindow(wnd, s[L"max"].b() ? SW_SHOWMAXIMIZED : show);
             ShowFrames();
             if (after || !frames.empty()) SetForegroundWindow(wnd);
-            SetFocus(A().list);
+            FocusHome();
         }
     }
     SetTimer(wnd, 8, 2000, nullptr);

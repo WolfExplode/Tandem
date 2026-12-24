@@ -20,9 +20,12 @@ void AddonError(const wstring& e) {
     LogLine(b + U8(e));
 }
 bool Snapshot(const wstring& file);
+void SaveSession();
+void PaintMainNow() { HDC s = GetDC(nullptr), d = CreateCompatibleDC(s); PaintMain(d, {}); DeleteDC(d); ReleaseDC(nullptr, s); }  // so that what is where is up to date
 bool SavePng(HBITMAP b, const wstring& file);
 J TabJ(const Tab& t) {
     J j, g;
+    if (t.isApp()) j.set(L"app", t.app);
     j.set(L"path", t.path).set(L"name", t.name).set(L"lock", J(t.lock)).set(L"color", ColorText(t.color));
     if (t.flat != Flat::Off) j.set(L"flat", (int)t.flat);
     if (t.bin) j.set(L"bin", J(true));
@@ -31,6 +34,8 @@ J TabJ(const Tab& t) {
 }
 std::unique_ptr<Tab> TabFrom(const J& j) {  // older sessions stored just the path
     auto t = std::make_unique<Tab>();
+    t->app = j[L"app"].str();
+    if (t->app == L"|details") t->in = &I; else if (t->app == L"|tree") t->in = &treeTab;
     t->path = t->deep = j.t == J::Str ? j.s : j[L"path"].str();
     t->name = j[L"name"].str(); t->lock = j[L"lock"].b(); t->color = ParseColor(j[L"color"].str());
     t->flat = t->path.empty() ? Flat::Off : (Flat)std::clamp(j[L"flat"].i(), 0, 3);
@@ -81,13 +86,14 @@ wstring ListDir() {
 }
 J Host(const wstring& op, const J& a) {
     auto S0 = [&](int i) { return a.at(i).str(); };
+    ToolPanel* front = testMode ? FrontTool() : nullptr;
     auto cbk = [](int id, J v, const wstring& err = L"") { if (js) js->Call(id, J::Array().push(v).push(err)); };
     if (op.rfind(L"pane.", 0) == 0) {
-        int i = a.at(0).i() ? 1 - act : act;
+        int i = a.at(0).i() ? Other() : act;
         Pane& p = P[i];
         Tab& t = p.t();
         if (op == L"pane.path") return t.path;
-        if (op == L"pane.shown") return J(dual || &p == &A());
+        if (op == L"pane.shown") return J(i == act || Browsing(i));
         if (op == L"pane.title") return t.results;
         if (op == L"pane.items") {  // everything shown, the files selected, or (2) the items selected
             if (a.at(1).b() && a.at(1).i() != 2) return SelectedJ(t);
@@ -124,17 +130,18 @@ J Host(const wstring& op, const J& a) {
         }
         if (op == L"pane.tabs") {
             J r = J::Array();
-            for (int k = 0; k < (int)p.tabs.size(); k++) { Tab& x = *p.tabs[k]; r.push(TabJ(x).set(L"current", J(k == p.cur))); }
+            for (int k = 0; k < (int)p.tabs.size(); k++) { if (Tab& x = *p.tabs[k]; !x.isApp()) r.push(TabJ(x).set(L"current", J(&x == &t))); }  // addons only see the folders
             return r;
         }
-        if (op == L"pane.tab") { act = i; SetTab(p, a.at(1).i()); SetFocus(p.list); }
+        if (op == L"pane.tab") { int n = a.at(1).i(); Use(i); for (int k = 0; k < (int)p.tabs.size(); k++) if (!p.tabs[k]->isApp() && !n--) { SetTab(p, k); break; } SetFocus(p.list); }
         if (op == L"pane.settabs") {
             if (a.at(1).a.empty()) return Fail(L"There must be at least one tab");
             EndEdit(false);
-            for (auto& x : p.tabs) *x->stop = true;
-            p.tabs.clear();
+            for (auto& x : p.tabs) if (!x->isApp()) *x->stop = true;
+            std::erase_if(p.tabs, [](auto& x) { return !x->isApp(); });
+            int at = 0;
             p.cur = 0;
-            for (auto& x : a.at(1).a) { if (x[L"current"].b()) p.cur = (int)p.tabs.size(); p.tabs.push_back(TabFrom(x)); }
+            for (auto& x : a.at(1).a) { if (x[L"current"].b()) p.cur = at; J y = x; std::erase_if(y.o, [](auto& v) { return v.first == L"app"; }); p.tabs.insert(p.tabs.begin() + at++, TabFrom(y)); }
             TidyGroups();
             SetTab(p, p.cur);
         }
@@ -170,7 +177,8 @@ J Host(const wstring& op, const J& a) {
                 if (!a.at(3).a.empty()) { if (groups.empty() || groups.back() != g) groups.push_back(g); e.group = (int)groups.size() - 1; }
                 v.push_back(std::move(e));
             }
-            if (!dual && &p != &A()) Do(L"dual");  // it can't be seen otherwise
+            if (!dual && i <= MID2 && !DockUp(i)) Do(L"dual");  // it can't be seen otherwise
+            ShowFolder(p);
             ShowResults(p, S0(1), std::move(v), groups, a.at(4).b());
         }
         return J();
@@ -227,7 +235,7 @@ J Host(const wstring& op, const J& a) {
         c.has = a.at(4).t == J::Num;
         c.num = a.at(4).num();
         g_cells.put(CellCache::Key(id, S0(1), S0(2)), c);
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < DOCKS; i++) {
             Tab& t = P[i].t();
             InvalidateRect(P[i].list, nullptr, FALSE);
             if (t.sort == id || t.groupBy == id || (id == C_FOLDERSIZE && t.sort == C_SIZE)) SetTimer(wnd, 20 + i, 400, nullptr);  // re-sort once values settle
@@ -292,7 +300,7 @@ J Host(const wstring& op, const J& a) {
         int cb = a.at(0).i();
         wstring d = S0(1);
         auto stop = A().t().stop;
-        for (auto& p : P) if (p.t().path == Parent(d)) stop = p.t().stop;
+        for (auto& p : P) if (p.last() >= 0 && p.t().path == Parent(d)) stop = p.t().stop;
         sizePool.add([=] { uint64_t n = FolderSize(d, *stop); bool cut = *stop; PostUI([=] { cbk(cb, cut ? J() : J((double)n)); }); });
     } else if (op == L"disk") { ULARGE_INTEGER f{}, t{}; GetDiskFreeSpaceExW(S0(0).c_str(), &f, &t, nullptr); J r; return r.set(L"free", (double)f.QuadPart).set(L"total", (double)t.QuadPart); }
     else if (op == L"everything") {
@@ -504,7 +512,10 @@ J Host(const wstring& op, const J& a) {
         if (js && !S0(0).empty()) js->Call(searchCb, J::Array().push(S0(0)));
         return searchHint;
     }
-    else if (testMode && op == L"test.console") {  // ("type", text), ("key", code), ("stop"), ("height", pixels), ("drag", to this height, by the status bar's edge), ("all"), ("copied"); then what is there
+    else if (testMode && op == L"test.console") {
+        auto shown = LastRun();
+        Pane& low = P[BOTTOM];
+         // ("type", text), ("key", code), ("stop"), ("height", pixels), ("drag", to this height, by the status bar's edge), ("all"), ("copied"); then what is there
         wstring k = S0(0);
         if (k == L"type") for (wchar_t c : S0(1)) SendMessageW(ConWnd(), WM_CHAR, c, 0);
         if (k == L"key") SendMessageW(ConWnd(), WM_KEYDOWN, a.at(1).i(), 0);
@@ -520,19 +531,53 @@ J Host(const wstring& op, const J& a) {
             if (k == L"send") for (wchar_t c : S0(2)) SendMessageW(r->cv.h, WM_CHAR, c, 0);
             if (k == L"snapout") return SnapWindow(r->cv.frame, S0(2));
         }
-        if (k == L"height") { dockH = a.at(1).i(); Layout(); }
+        if (k == L"height") { low.size = a.at(1).i(); Layout(); }
         if (k == L"drag") {
             RECT c;
             GetClientRect(wnd, &c);
-            int lift = a.at(2).b() ? dockBar.top - A().statR.top : 0, from = dockBar.top + 1 - lift, to = c.bottom - S(a.at(1).i()) - lift;
+            int lift = a.at(2).b() ? low.rc.top - A().statR.top : 0, from = low.rc.top + 1 - lift, to = c.bottom - S(a.at(1).i()) - lift;
             SendMessageW(wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(400, from));
             for (int i = 1; i <= 20; i++) SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(400, from + (to - from) * i / 20));
             SendMessageW(wnd, WM_LBUTTONUP, 0, MAKELPARAM(400, to));
         }
         if (k == L"all") { if (!shown) return L""; ConAll(*shown); return shown->term->text(ConFrom(*shown), ConTo(*shown)); }
+        shown = LastRun();
         J v, rs = J::Array();
         for (auto& r : runs) { J x; rs.push(x.set(L"title", r->title).set(L"done", J(r->done)).set(L"code", (double)r->code).set(L"how", (int)r->how).set(L"command", r->command).set(L"out", J(r->cv.frame != nullptr)).set(L"cols", r->term ? r->term->cols : 0).set(L"rows", r->term ? r->term->rows : 0).set(L"text", r->term && r->cv.frame ? r->term->all() : L"").set(L"caption", WinText(r->cv.frame))); }
-        return v.set(L"open", J(dockOn && !front)).set(L"shut", J(dockShut)).set(L"height", dockH).set(L"runs", rs).set(L"title", shown ? shown->title : L"").set(L"live", J(shown && ConLive(*shown))).set(L"text", shown && shown->term ? shown->term->all() : L"").set(L"cols", shown && shown->term ? shown->term->cols : 0).set(L"rows", shown && shown->term ? shown->term->rows : 0).set(L"styles", shown && shown->term ? (int)shown->term->styles.size() : 0);
+        return v.set(L"open", J(DockUp(BOTTOM) && IsConsole(AppIn(BOTTOM)))).set(L"shut", J(low.shut)).set(L"height", low.size).set(L"runs", rs).set(L"title", shown ? shown->title : L"").set(L"live", J(shown && ConLive(*shown))).set(L"text", shown && shown->term ? shown->term->all() : L"").set(L"cols", shown && shown->term ? shown->term->cols : 0).set(L"rows", shown && shown->term ? shown->term->rows : 0).set(L"styles", shown && shown->term ? (int)shown->term->styles.size() : 0);
+    }
+    else if (testMode && op == L"test.docks") {  // ("move", dock, tab, dock), ("pick", dock, tab), ("shut" or "toggle" or "usual", dock), ("group", dock, [tabs], name), ("close", dock, tab), ("drag", dock, tab, x, y), ("edge", dock, x, y); then every dock
+        wstring k = S0(0);
+        int i = std::max(0, DockNamed(S0(1))), n = a.at(2).i();
+        if (k == L"move") MoveTabs(i, { n }, DockNamed(S0(3)));
+        if (k == L"pick") PickOne(i, n);
+        if (k == L"shut") ShutDock(i, !P[i].shut);
+        if (k == L"toggle") ToggleDock(i);
+        if (k == L"usual") UsualSize(i);
+        if (k == L"close") CloseTab(P[i], n);
+        if (k == L"group") { vector<int> v; for (auto& x : a.at(2).a) v.push_back(x.i()); NewGroup(P[i], v, S0(3)); }
+        PaintMainNow();
+        auto drag = [&](POINT from, POINT to) {
+            SendMessageW(wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(from.x, from.y));
+            for (int s = 1; s <= 10; s++) SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(from.x + (to.x - from.x) * s / 10, from.y + (to.y - from.y) * s / 10));
+            SendMessageW(wnd, WM_LBUTTONUP, 0, MAKELPARAM(to.x, to.y));
+        };
+        if (k == L"drag") { RECT z = P[i].tabRects[n]; drag({ (z.left + z.right) / 2, (z.top + z.bottom) / 2 }, { a.at(3).i(), a.at(4).i() }); }
+        if (k == L"edge") { RECT z = P[i].edgeR; drag({ (z.left + z.right) / 2, z.top + 200 }, { a.at(2).i(), z.top + 200 }); }
+        J r = J::Object();
+        for (int d = 0; d < DOCKS; d++) {
+            J x, ts = J::Array();
+            const RECT& c = P[d].rc;
+            for (auto& t : P[d].tabs) ts.push(Title(*t));
+            r.set(kDockIds[d], x.set(L"up", J(DockUp(d))).set(L"open", J(DockOpen(d))).set(L"tabs", ts).set(L"cur", P[d].cur).set(L"size", P[d].size).set(L"r", J::Array().push((int)c.left).push((int)c.top).push((int)c.right).push((int)c.bottom)));
+        }
+        return r.set(L"act", kDockIds[act]).set(L"other", kDockIds[Other()]);
+    }
+    else if (testMode && op == L"test.session") {  // what would be saved now
+        SaveSession();
+        string raw;
+        ReadAll(Join(dataDir, L"session.json"), raw);
+        return Parse(W(raw));
     }
     else if (testMode && op == L"test.quit") Quit();
     else if (testMode && op == L"test.tray") {  // ("close") as the window's button does, ("show") as clicking the icon does, ("max"), ("task") has Windows check the task without adding it, ("explorer") whether Explorer can be asked to open things; then how the window is
@@ -614,7 +659,7 @@ J Host(const wstring& op, const J& a) {
     else if (testMode && op == L"test.panelvalue") { if (front) for (auto& c : front->rw.c) if (c.key == S0(0)) return CellValue(c); }
     else if (testMode && op == L"test.press") { if (js && front) js->Call(front->press, J::Array().push(a.at(0).i()).push(PanelValues(*front))); }
     else if (testMode && op == L"test.tools") {  // ("show", "close", "undock", "dock", "drag", "carry", "x", "move" or "snap", title), ("esc"); then what the bottom panel holds
-        for (size_t i = 0; i < tools.size(); i++) if (tools[i]->title == S0(1)) { int id = tools[i]->id; if (S0(0) == L"show") ShowDock(tools[i].get()); if (S0(0) == L"close") CloseTool(id); if (S0(0) == L"undock") Undock({ tools[i].get() }); else if (S0(0) == L"dock") Redock({ tools[i].get() }); else if (S0(0) == L"x") SendMessageW(tools[i]->frame, WM_CLOSE, 0, 0); else if (S0(0) == L"move") SetWindowPos(tools[i]->frame, nullptr, a.at(2).i(), a.at(3).i(), a.at(4).i(), a.at(5).i(), SWP_NOZORDER | SWP_NOACTIVATE); else if (S0(0) == L"snap") return SnapWindow(tools[i]->frame, S0(2)); else if (S0(0) == L"carry") {  // drags its window by the title to a point of the main window and, with a last true, lets go there
+        for (size_t i = 0; i < tools.size(); i++) if (tools[i]->title == S0(1)) { int id = tools[i]->id; if (S0(0) == L"show") ShowApp(tools[i].get()); if (S0(0) == L"close") CloseTool(id); if (S0(0) == L"undock") Undock({ tools[i].get() }); else if (S0(0) == L"dock") Redock({ tools[i].get() }, DockNamed(S0(2))); else if (S0(0) == L"x") SendMessageW(tools[i]->frame, WM_CLOSE, 0, 0); else if (S0(0) == L"move") SetWindowPos(tools[i]->frame, nullptr, a.at(2).i(), a.at(3).i(), a.at(4).i(), a.at(5).i(), SWP_NOZORDER | SWP_NOACTIVATE); else if (S0(0) == L"snap") return SnapWindow(tools[i]->frame, S0(2)); else if (S0(0) == L"carry") {  // drags its window by the title to a point of the main window and, with a last true, lets go there
             HWND f = tools[i]->frame;
             RECT q;
             GetWindowRect(f, &q);
@@ -628,12 +673,22 @@ J Host(const wstring& op, const J& a) {
             SendMessageW(f, WM_EXITSIZEMOVE, 0, 0);
             return J(lit);
         } else if (S0(0) == L"drag") {
-            for (auto& z : vector<Zone>(zones)) if (z.pull && z.tip == tools[i]->status) { int x = (z.r.left + z.r.right) / 2, y = (z.r.top + z.r.bottom) / 2; SendMessageW(wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y)); SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y - 5)); SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y - 200)); break; }
+            Place w = PlaceOf(tools[i].get());  // to a point of the main window; without one, up and out of it
+            if (!w) return false;
+            PaintMainNow();
+            RECT z = P[w.dock].tabRects[w.tab];
+            int x = (z.left + z.right) / 2, y = (z.top + z.bottom) / 2, tx = a.at(2).i(x), ty = a.at(3).i(-60);
+            SendMessageW(wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+            SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y - 5));
+            SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(tx, ty));
+            SendMessageW(wnd, WM_LBUTTONUP, 0, MAKELPARAM(tx, ty));
         } break; }
         if (S0(0) == L"esc" && front) CloseTool(front->id);
+        front = FrontTool();
         J r, ts = J::Array(), out = J::Array();
-        for (auto& t : tools) if (!t->frame) ts.push(t->title); else { J o; RECT q; GetWindowRect(t->frame, &q); out.push(o.set(L"title", t->title).set(L"at", J::Array().push((int)q.left).push((int)q.top).push((int)q.right - (int)q.left).push((int)q.bottom - (int)q.top)).set(L"shown", J(IsWindowVisible(t->frame) != 0)).set(L"inside", J(GetParent(t->h) == t->frame))); }
-        return r.set(L"tabs", ts).set(L"out", out).set(L"front", front ? front->title : L"").set(L"up", J(DockUp())).set(L"shut", J(dockShut)).set(L"tall", dockOn ? MulDiv([] { RECT c; GetClientRect(wnd, &c); return (int)c.bottom; }() - dockBar.top, 96, dpi) : 0);
+        for (auto& p : P) for (auto& t : p.tabs) if (auto* x = HeldIn(t->in).t) ts.push(x->title);
+        for (auto& t : tools) if (t->frame) { J o; RECT q; GetWindowRect(t->frame, &q); out.push(o.set(L"title", t->title).set(L"at", J::Array().push((int)q.left).push((int)q.top).push((int)q.right - (int)q.left).push((int)q.bottom - (int)q.top)).set(L"shown", J(IsWindowVisible(t->frame) != 0)).set(L"inside", J(GetParent(t->h) == t->frame))); }
+        return r.set(L"tabs", ts).set(L"out", out).set(L"front", front ? front->title : L"").set(L"up", J(DockOpen(BOTTOM))).set(L"shut", J(P[BOTTOM].shut)).set(L"tall", DockUp(BOTTOM) ? MulDiv([] { RECT c; GetClientRect(wnd, &c); return (int)c.bottom; }() - P[BOTTOM].rc.top, 96, dpi) : 0);
     }
     else if (testMode && op == L"test.mouse") {  // press, move and release on the main window or, with a third point flag, the list
         HWND h = a.at(4).b() ? A().list : wnd;
@@ -665,9 +720,9 @@ J Host(const wstring& op, const J& a) {
         for (auto& x : a.at(1).a) n.push_back(x.i());
         if (k == L"new") NewGroup(A(), n, S0(2)); if (k == L"add") AddToGroup(A(), n, a.at(2).i()); if (k == L"leave") LeaveGroup(A(), n);
         if (k == L"fold") FoldGroup(act, a.at(1).i(), a.at(2).b()); if (k == L"close") CloseTabs(A(), [&](int j) { return A().tabs[j]->group == a.at(1).i(); });
-        if (k == L"move") MoveGroup(act, a.at(1).i(), 1 - act, a.at(2).i()); if (k == L"next") NextTab(A(), 1);
+        if (k == L"move") MoveGroup(act, a.at(1).i(), a.at(3).t == J::Str ? DockNamed(S0(3)) : Other(), a.at(2).i()); if (k == L"next") NextTab(A(), 1);
         J r = J::Array();
-        for (auto& g : tabGroups) { J x; r.push(x.set(L"id", g.id).set(L"name", g.name).set(L"shut", J(g.shut)).set(L"here", GroupSize(A(), g.id)).set(L"other", GroupSize(P[1 - act], g.id))); }
+        for (auto& g : tabGroups) { J x; r.push(x.set(L"id", g.id).set(L"name", g.name).set(L"shut", J(g.shut)).set(L"here", GroupSize(A(), g.id)).set(L"other", GroupSize(P[Other()], g.id))); }
         return r;
     } else if (testMode && op == L"test.bars") {  // ("drop", [paths], x, y) as if files were let go there, ("press", bar, item), ("custom", open)
         wstring k = S0(0);
@@ -710,9 +765,9 @@ J Host(const wstring& op, const J& a) {
     else if (testMode && op == L"test.pipe") return TestPipe();
     else if (testMode && op == L"test.key") { MSG m{ A().list, WM_KEYDOWN, (WPARAM)a.at(0).i() }; if (!HandleKey(m)) SendMessageW(m.hwnd, m.message, m.wParam, 0); }
     else if (testMode && op == L"test.zoom") {  // turns the wheel with Ctrl held over a pane (0 this one, 1 the other), then reports both sizes
-        if (int z = a.at(1).i()) SendMessageW(P[a.at(0).i() ? 1 - act : act].list, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, z * WHEEL_DELTA), 0);
+        if (int z = a.at(1).i()) SendMessageW(P[a.at(0).i() ? Other() : act].list, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, z * WHEEL_DELTA), 0);
         J r;
-        return r.set(L"here", A().thumbPx).set(L"other", P[1 - act].thumbPx).set(L"hud", A().hud).set(L"otherHud", P[1 - act].hud);
+        return r.set(L"here", A().thumbPx).set(L"other", P[Other()].thumbPx).set(L"hud", A().hud).set(L"otherHud", P[Other()].hud);
     }
     else if (testMode && op == L"test.click") { SendMessageW(A().list, WM_LBUTTONDOWN, 0, MAKELPARAM(a.at(0).i(), a.at(1).i())); SendMessageW(A().list, WM_LBUTTONUP, 0, MAKELPARAM(a.at(0).i(), a.at(1).i())); }
     else if (testMode && op == L"test.state") {

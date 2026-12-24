@@ -43,7 +43,7 @@ struct DropTarget : IDropTarget {
     static int TabUnder(POINTL at, int& pi) {
         POINT q{ at.x, at.y };
         ScreenToClient(wnd, &q);
-        for (pi = 0; pi < 2; pi++) if (dual || pi == act) for (int i = 0; i < (int)P[pi].tabRects.size() && i < (int)P[pi].tabs.size(); i++) if (PtInRect(&P[pi].tabRects[i], q)) return i;
+        for (pi = 0; pi < DOCKS; pi++) if (DockUp(pi)) for (int i = 0; i < (int)P[pi].tabRects.size() && i < (int)P[pi].tabs.size(); i++) if (PtInRect(&P[pi].tabRects[i], q)) return i;
         pi = 0;
         return -1;
     }
@@ -67,7 +67,7 @@ struct DropTarget : IDropTarget {
             if (was || barDrop.on) InvalidateRect(wnd, nullptr, FALSE);
             if (barDrop.on && under.empty()) { if (to) to->DragLeave(); to.Reset(); dir.clear(); *fx = *fx & DROPEFFECT_LINK ? DROPEFFECT_LINK : DROPEFFECT_COPY; return; }
             bool strip = false;
-            for (int i = 0; i < 2; i++) strip = strip || ((dual || i == act) && PtInRect(&P[i].tabsR, q));
+            for (int i = 0; i < DOCKS; i++) strip = strip || (DockUp(i) && PtInRect(&P[i].tabsR, q));
             if (strip && !knowDirs) { knowDirs = true; for (auto& n : names) if (wstring d = IsDir(n) ? n : LinkedFolder(n); !d.empty()) dirs.push_back(d); }
             if (AimNewTabs(q, strip ? (int)dirs.size() : 0)) { overTab = -1; if (to) to->DragLeave(); to.Reset(); dir.clear(); *fx = *fx & DROPEFFECT_LINK ? DROPEFFECT_LINK : *fx & DROPEFFECT_COPY; return; }
             for (auto z = zones.rbegin(); under.empty() && z != zones.rend(); ++z) if (PtInRect(&z->r, q)) { under = z->drop; break; }

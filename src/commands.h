@@ -7,7 +7,7 @@ bool Handled(const wchar_t* ev, const J& a, const J& b) {  // an addon may answe
 }
 void OpenFolder(Pane& p, const wstring& path, bool tab, bool other) {
     if (tab) NewTab(p, path, false);
-    else if (other && dual) Go(P[&p == &P[0]], path);
+    else if (int i = &p == &A() ? Other() : act; other && Browsing(i)) Go(P[i], path);
     else Go(p, path);
 }
 void OpenItem(Pane& p, int v, bool tab, bool other) {
@@ -291,7 +291,7 @@ void Popup(const wchar_t* which, POINT at) {
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Thumbnail size"); sep();
         AddSortMenus(m, t); sep(); add(4, L"Show hidden files\tCtrl+H", hidden); add(11, L"Checkboxes", checks); add(12, L"Grid lines", gridLines); sep();
         add(13, L"Use this view for new folders"); add(14, L"Reset this folder's view"); sep();
-        add(5, L"Two panes\tF3", dual); add(6, L"Folder tree", showTree); add(7, L"Details pane", showDetail); add(53, L"Bottom panel\tCtrl+J", DockUp()); add(8, L"Console\tCtrl+`", ConsoleUp()); sep();
+        add(5, L"Two panes\tF3", dual); add(55, L"Left panel", DockOpen(LEFT)); add(56, L"Right panel", DockOpen(RIGHT)); add(53, L"Bottom panel\tCtrl+J", DockOpen(BOTTOM)); sep(); add(6, L"Folder tree", Seen(treeTab)); add(7, L"Details", Seen(I)); add(8, L"Console\tCtrl+`", ConsoleUp()); sep();
         sub = CreatePopupMenu();
         ToolbarsSubmenu(sub);
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Toolbars");
@@ -444,7 +444,8 @@ void ApplySettings() {
     if (setAppMode) setAppMode(light ? 3 : 2);
     if (flushMenus) flushMenus();
     DarkFrame(wnd);
-    for (HWND h : { P[0].list, P[1].list, tree, con, tipWnd }) Themed(h);
+    for (auto& p : P) Themed(p.list);
+    for (HWND h : { tree, con, tipWnd }) Themed(h);
     for (auto& r : runs) if (r->cv.h) Themed(r->cv.h);
     for (HWND f : frames) DarkFrame(f);
     for (auto& t : tools) ThemePanel(*t);
@@ -472,32 +473,27 @@ void Do(const wstring& c) {
     else if (c == L"view-reset") { std::erase_if(viewsJ.o, [&](auto& x) { return x.first == Lower(t.path); }); ApplyView(t); Load(p, t); }
     else if (c == L"undo-list") { POINT q{ p.pathR.left + S(40), p.pathR.bottom }; ClientToScreen(wnd, &q); Popup(L"undo", q); }
     else if (c == L"hidden") { hidden = !hidden; Refresh(); }
-    else if (c == L"dual") { dual = !dual; Layout(); if (dual) Load(P[1 - act], P[1 - act].t()); SetFocus(A().list); }
-    else if (c == L"tree") { showTree = !showTree; Layout(); TreeSync(); }
-    else if (c == L"detail") { EndInfo(true); showDetail = !showDetail; Layout(); InfoSync(); }
+    else if (c == L"dual") { dual = !dual; if (!dual) FixAct(); Layout(); if (dual) Load(P[1 - solo], P[1 - solo].t()); FocusHome(); }
+    else if (c == L"tree") ToggleOwn(&treeTab);
+    else if (c == L"detail") ToggleOwn(&I);
+    else if (c == L"left") ToggleDock(LEFT);
+    else if (c == L"right") ToggleDock(RIGHT);
     else if (c == L"edit-details") EditDetails();
     else if (c == L"palette") OpenPalette();
     else if (c.rfind(L"rate", 0) == 0 && c.size() == 5) RateSelection(c[4] - L'0');
-    else if (c == L"output") { if (ConsoleUp()) HideDock(); else { ShowDock(nullptr); if (shown) ConFit(*shown); } }
-    else if (c == L"bottom") { if (DockUp()) HideDock(); else { ShowDock(front); FocusTool(); } }
+    else if (c == L"output") { if (int i = ConsoleDock(); i < 0) ShowConsole(); else if (i > MID2) HideDock(i); else { ShowFolder(P[i]); FocusHome(); } }
+    else if (c == L"bottom") ToggleDock(BOTTOM);
     else if (c == L"shell") OpenShell();
     else if (c == L"refresh") { g_cells.clear(); for (auto& q : P) { q.disk.at = 0; q.facts.path = L"?"; } Refresh(); InfoSync(true); }
     else if (c == L"up") { if (!t.path.empty()) Go(p, Parent(t.path)); }
     else if (c == L"back") Back(p);
     else if (c == L"forward") Back(p, true);
-    else if (c == L"path") { RECT r = p.pathR; r.left += S(142); r.right -= S(118); StartEdit(Ed::Path, act, r, t.path); }
+    else if (c == L"path") { ShowFolder(p); if (!Browsing(act)) return; RECT r = p.pathR; r.left += S(142); r.right -= S(act <= MID2 ? 118 : 34); StartEdit(Ed::Path, act, r, t.path); }
     else if (c == L"search") {
         if (searchCb && !searchR.right) { wstring s = searchText; if (Ask(L"Search", s) && !Trim(s).empty() && js) { searchText = s; js->Call(searchCb, J::Array().push(s)); } }  // no search box on the toolbars
         else if (searchCb) { RECT r = searchR; r.left += S(searchMenu ? SEARCH_MENU_W : 28); r.right -= S(6); StartEdit(Ed::Search, act, r, searchText); } }
-    else if (c == L"rename") BeginRename(p);
-    else if (c == L"newtab") {  // at the end and in no group, as in a browser
-        auto n = std::make_unique<Tab>();
-        n->path = n->deep = t.path;
-        ApplyView(*n);
-        p.tabs.push_back(std::move(n));
-        SetTab(p, (int)p.tabs.size() - 1);
-        SaveSoon();
-    }
+    else if (c == L"rename") { ShowFolder(p); BeginRename(p); }
+    else if (c == L"newtab") NewFolderTab(act);
     else if (c == L"flat") SetFlat(p, t.flat != Flat::Off ? Flat::Off : (Flat)std::clamp(setJ[L"flatMode"].i((int)Flat::Grouped), 1, 3));
     else if (c == L"history") { if (t.visits) Back(p); else ShowHistory(p); }
     else if (c == L"bin") { if (t.bin) Back(p); else ShowBin(p); }
@@ -505,18 +501,18 @@ void Do(const wstring& c) {
     else if (c == L"pc") Go(p, L"");
     else if (c == L"customize") Customize(!customizing);
     else if (c == L"grouptab") { wstring n; if (Ask(L"Name for the new group (may stay empty)", n)) NewGroup(p, Picked(p, p.cur), Trim(n)); }
-    else if (c == L"swap") { EndEdit(false); std::swap(P[0].tabs, P[1].tabs); std::swap(P[0].cur, P[1].cur); std::swap(P[0].closedTabs, P[1].closedTabs); act = 1 - act; for (auto& q : P) Arrange(q); Watch(0); Watch(1); Redraw(); SaveSoon(); }
+    else if (c == L"swap") { EndEdit(false); std::swap(P[0].tabs, P[1].tabs); std::swap(P[0].cur, P[1].cur); std::swap(P[0].closedTabs, P[1].closedTabs); if (act <= MID2) Use(1 - act); Layout(); Watch(MID); Watch(MID2); Redraw(); SaveSoon(); }
     else if (c == L"closetab") CloseTab(p, p.cur);
-    else if (c == L"reopen") { if (!p.closedTabs.empty()) { auto n = TabFrom(p.closedTabs.back()); p.closedTabs.pop_back(); p.tabs.insert(p.tabs.begin() + p.cur + 1, std::move(n)); int k = p.cur + 1; Tab* it = p.tabs[k].get(); TidyGroups(); for (int i = 0; i < (int)p.tabs.size(); i++) if (p.tabs[i].get() == it) k = i; SetTab(p, k); } }
+    else if (c == L"reopen") Reopen(p);
     else if (c == L"all" || c == L"invert") { for (int v : t.vis) t.items[v].sel = c == L"all" || !t.items[v].sel; SelChanged(p); }
     else if (c == L"copy" || (c == L"cut" && !t.visits)) { auto s = Selected(p); if (!s.empty() && CopyToClipboard(s, c == L"cut")) Toast((c == L"cut" ? L"Cut " : L"Copied ") + std::to_wstring(s.size()) + (s.size() == 1 ? L" item" : L" items")); }
     else if (c == L"paste") { if (!t.path.empty() && t.results.empty()) { if (!Paste(t.path)) Toast(L"Nothing to paste here"); } }
     else if ((c == L"trash" || c == L"erase" || c == L"cut") && t.visits) Forget(p, false);  // never the folders themselves
     else if (c == L"trash" || c == L"erase") { auto s = Selected(p); if (!s.empty()) FileOp(wnd, c == L"erase" ? Op::Erase : Op::Trash, s, L"", Ran(L"Delete " + Count(s.size()))); }
     else if (c == L"copy-other" || c == L"move-other") {
-        Tab& o = P[1 - act].t();
+        Tab& o = P[Other()].t();
         auto s = Selected(p);
-        if (!dual || o.path.empty() || !o.results.empty()) Toast(L"Open a folder in the other pane first");
+        if (!Browsing(Other()) || o.path.empty() || !o.results.empty()) Toast(L"Open a folder in the other pane first");
         else if (!s.empty()) Transfer(c == L"move-other" ? Op::Move : Op::Copy, s, o.path);
     } else if (c == L"newfolder") {
         if (t.path.empty() || !t.results.empty()) { Toast(L"Open a folder first"); return; }

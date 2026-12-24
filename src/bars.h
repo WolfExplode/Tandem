@@ -95,7 +95,7 @@ void OpenTabSet(const J& it) {
     Pane& p = A();
     COLORREF c = ParseColor(it[L"color"].str(), kColors[0].second);
     wstring name = it[L"name"].str();
-    for (auto& g : tabGroups) if (g.name == name && g.color == c && !name.empty()) for (int i = 0; i < 2; i++) if (int k = GroupStart(P[i], g.id); k >= 0 && (dual || i == act)) { act = i; g.shut = false; if (P[i].t().group != g.id) SetTab(P[i], k); Redraw(); return; }
+    for (auto& g : tabGroups) if (g.name == name && g.color == c && !name.empty()) for (int i = 0; i < DOCKS; i++) if (int k = GroupStart(P[i], g.id); k >= 0 && (i > MID2 || DockUp(i))) { OpenDock(i); g.shut = false; if (P[i].now().group != g.id) PickOne(i, k); else Layout(); Redraw(); return; }
     int id = FreeGroupId(), first = (int)p.tabs.size();
     tabGroups.push_back({ id, name, c });
     for (auto& x : it[L"tabs"].a) { auto t = TabFrom(x); t->group = id; p.tabs.push_back(std::move(t)); }
@@ -115,7 +115,7 @@ wstring BarCommand(const J& it, vector<wstring>& args) {
         if (a == L"{files}") { if (sel.empty()) return L"Select some files first"; args.insert(args.end(), sel.begin(), sel.end()); continue; }
         auto put = [&](const wchar_t* k, const wstring& with) { for (size_t at = 0; (at = a.find(k, at)) != wstring::npos; at += with.size()) a.replace(at, wcslen(k), with); };
         if (a.find(L"{file}") != wstring::npos && sel.empty()) return L"Select a file first";
-        put(L"{file}", sel.empty() ? L"" : sel[0]); put(L"{folder}", A().t().path); put(L"{other}", P[1 - act].t().path);
+        put(L"{file}", sel.empty() ? L"" : sel[0]); put(L"{folder}", A().t().path); put(L"{other}", P[Other()].t().path);
         args.push_back(i ? a : Expand(a));
     }
     LocalFree(v);
@@ -558,7 +558,7 @@ void CustomFill() {
     add(PathBtn(L""));
     for (auto& k : KnownPlaces()) add(PathBtn(k.second, k.first));
     for (auto& d : DriveItems(false)) add(PathBtn(d.name, d.label));
-    for (auto& p : P) for (auto& t : p.tabs) if (!t->path.empty()) add(PathBtn(t->path));
+    for (auto& p : P) for (auto& t : p.tabs) if (!t->isApp() && !t->path.empty()) add(PathBtn(t->path));
     section(L"Addon buttons");
     for (auto& b : buttons) add(Btn(L"button", b.label.c_str()));
     section(L"Addon commands");

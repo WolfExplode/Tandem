@@ -156,7 +156,8 @@ const ticked = (r) => r.files.filter(f => r.off[f.path] !== true);
 const branchName = (r) => r.head.branch || (r.head.oid ? r.head.oid.slice(0, 7) : 'no commits');
 
 // ---------- the panes ----------
-const seen = () => [app.pane.path].concat(app.other.shown ? [app.other.path] : []);
+const here = () => P ? P.folder : app.pane.path;  // the folder the tab is about: the active one, or the last one used in its tab group
+const seen = () => [app.pane.path].concat(app.other.shown ? [app.other.path] : [], here() === app.pane.path ? [] : [here()]);
 const mark = () => {
   const m = {};
   let n = 0;
@@ -190,7 +191,7 @@ const visit = async () => {
 };
 // Keeps an eye on the repositories in the panes, and on the listed ones while their list is in use.
 const guard = () => {
-  const l = seen().map(repoOf).filter(r => r), all = P && scan && scan.dir === app.pane.path;
+  const l = seen().map(repoOf).filter(r => r), all = P && scan && scan.dir === here();
   if (all) scan.list.forEach(r => l.push(r)); else if (scan) scan.stale = true;
   app.watch(l.map(r => r.root).filter((x, i, a) => a.indexOf(x) === i), (path) => {
     const r = repos[path.toLowerCase()];
@@ -224,7 +225,7 @@ const open = (m) => {
   if (P) { P.front(); follow(); if (m) setMode(m); return; }
   const share = (k, d) => shares[k] || d;
   P = app.panel({
-    title: 'Git', height: 380,
+    title: 'Git', height: 380, icon: '\uE943',
     fields: [
       { key: 'all', type: 'button', at: 'left', value: 'All repositories', plain: true, hidden: true },
       { key: 'branch', type: 'button', at: 'left', value: 'Branches', plain: true }, { key: 'changes', type: 'button', at: 'left', value: 'Changes', plain: true }, { key: 'history', type: 'button', at: 'left', value: 'History', plain: true },
@@ -249,14 +250,14 @@ const open = (m) => {
   guard();
 };
 app.command({ title: 'Git', key: 'Ctrl+Shift+G', group: 'Git', run: () => open() });
-// The tab is about the repository of the pane in use, or one opened from the list. Elsewhere it lists the repositories inside the folder.
-const target = () => stay && stay.dir === app.pane.path ? stay.r : repoOf(app.pane.path);
+// The tab is about the repository of the folder in use, or one opened from the list. Elsewhere it lists the repositories inside the folder.
+const target = () => stay && stay.dir === here() ? stay.r : repoOf(here());
 const follow = () => {
   if (!P) return;
-  if (stay && stay.dir !== app.pane.path) stay = null;
+  if (stay && stay.dir !== here()) stay = null;
   const r = target(), was = cur;
-  P.show(['all'], !!r && !!stay && !rootOf(app.pane.path));
-  if (!r) lookFor(app.pane.path).catch(e => app.log(String(e)));
+  P.show(['all'], !!r && !!stay && !rootOf(here()));
+  if (!r) lookFor(here()).catch(e => app.log(String(e)));
   if (r === cur) { if (!r) drawRepos(); return; }
   if (cur) keep(cur);
   cur = r; shownKey = ''; token++; shown = null;
@@ -623,7 +624,7 @@ const canPull = (r) => !!r.head.ab && r.head.behind > 0 && !r.head.ahead && !r.o
 const arrows = (h) => [h.behind && '\u2193' + h.behind, h.ahead && '\u2191' + h.ahead].filter(x => x).join(' ');
 const drawRepos = (pick) => {
   if (!P || cur !== null) return;
-  const s = scan && scan.dir === app.pane.path ? scan : null, list = s ? s.list : [], q = seek.trim().toLowerCase(), rows = [], n = list.filter(r => r.files.length).length, pulls = list.filter(canPull).length;
+  const s = scan && scan.dir === here() ? scan : null, list = s ? s.list : [], q = seek.trim().toLowerCase(), rows = [], n = list.filter(r => r.files.length).length, pulls = list.filter(canPull).length;
   const row = (r) => {
     const h = r.head, bad = r.files.filter(f => f.kind === 'U').length;
     const what = r.busy ? r.busy + '\u2026' : r.error ? ['Can\'t read', DEL] : bad ? [plural(bad, 'conflict'), DEL] : r.op ? [r.op[2] + ' in progress', MOD] : r.files.length ? [r.files.length + ' changed', MOD] : '';
@@ -660,7 +661,7 @@ const showRepo = async () => {
   if (l.length) { add('note', ''); add('title', 'Latest commits'); l.forEach(c => add('note', (c.text || '(no message)') + '     ' + c.who + ', ' + when(c.at))); }
   showRows('r:' + r.root, rows);
 };
-const openRepo = (r) => { stay = { dir: app.pane.path, r }; mode = 'changes'; open('changes'); };
+const openRepo = (r) => { stay = { dir: here(), r }; mode = 'changes'; open('changes'); };
 // Fetches or pulls many at once. One that fails says so in its row, and the others carry on.
 const each = async (list, saying, title, args, done) => {
   const s = scan, l = list.filter(r => r.remote && !r.busy && !r.op);

@@ -33,7 +33,7 @@ bool IsBinName(const wstring& p) { wstring s = Lower(p); return s == Lower(kBinP
 void EmptyBin() {  // Windows asks first
     if (testMode) return;
     SHEmptyRecycleBinW(wnd, nullptr, 0);
-    for (auto& p : P) if (!p.tabs.empty() && p.t().bin) Load(p, p.t());
+    for (auto& p : P) if (p.last() >= 0 && p.t().bin) Load(p, p.t());
 }
 void EmptyBinEntry(Menu& k) {
     SHQUERYRBINFO b{ sizeof b };
@@ -75,7 +75,8 @@ void ShellEntries(Menu& k, const wstring& dir, const wstring& here) {
     k.add(ShellTitle() + here, [dir] { OpenShell(dir, L"", CtrlHeld()); });
     if (ShellTitle() != L"Command Prompt") k.add(L"Command Prompt" + here, [dir] { OpenShell(dir, L"cmd.exe", CtrlHeld()); });
 }
-void OpenAcross(int pi, const wstring& path) { if (!dual) Do(L"dual"); Go(P[1 - pi], path); }
+int Across(int pi) { if (pi != act) return act; if (!Browsing(Other()) && !dual) Do(L"dual"); return Other(); }  // the pane beside this one
+void OpenAcross(int pi, const wstring& path) { Go(P[Across(pi)], path); }
 // `full` is false for a toolbar button, which leaves out the ways to open it: clicking the button does that.
 void PlaceEntries(Menu& k, int pi, const wstring& raw, bool full) {
     wstring path = Expand(raw);
@@ -86,7 +87,7 @@ void PlaceEntries(Menu& k, int pi, const wstring& raw, bool full) {
         if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &id, 0, nullptr)) && SHGetPathFromIDListW(id, b)) { path = b; special = false; }
         CoTaskMemFree(id);
     }
-    auto open = [pi, path](bool tab) { act = pi; OpenPlace(path, tab); };
+    auto open = [pi, path](bool tab) { Use(pi); OpenPlace(path, tab); };
     if (full) k.add(L"Open", [open] { open(false); });
     if (special) {
         if (IsBinName(path)) { if (full) k.add(L"Open in a new tab", [open] { open(true); }); k.sep(); EmptyBinEntry(k); }
@@ -98,7 +99,7 @@ void PlaceEntries(Menu& k, int pi, const wstring& raw, bool full) {
     if (dir) {
         if (full) k.add(L"Open in a new tab", [open] { open(true); });
         if (full) k.add(L"Open in the other pane", [pi, path] { OpenAcross(pi, path); });
-        if (full) k.add(path.empty() ? L"Drives" : L"Folders inside", [pi, path] { act = pi; POINT q; GetCursorPos(&q); FolderMenu(P[pi], path, q); });
+        if (full) k.add(path.empty() ? L"Drives" : L"Folders inside", [pi, path] { Use(pi); POINT q; GetCursorPos(&q); FolderMenu(P[pi], path, q); });
         k.sep();
         if (path.empty()) {
             NetworkEntries(k);
@@ -119,7 +120,7 @@ void PlaceEntries(Menu& k, int pi, const wstring& raw, bool full) {
     } else {
         wstring x = Ext(path);
         if (x == L".exe" || x == L".bat" || x == L".cmd" || x == L".msc" || x == L".lnk") k.add(L"Run as administrator", [path] { OpenOutside(L"runas", path, L"", Parent(path)); });
-        k.add(L"Show in its folder", [pi, path] { act = pi; Go(A(), Parent(path)); A().t().wantFocus = Leaf(path); }, Exists(path));
+        k.add(L"Show in its folder", [pi, path] { Use(pi); Go(A(), Parent(path)); A().t().wantFocus = Leaf(path); }, Exists(path));
     }
     k.sep();
     if (!path.empty()) k.add(L"Copy the path", [path] { CopyText(path, L"Copied " + path); });
@@ -153,7 +154,7 @@ void ForgetEverything() {
     visited.clear();
     historyDirty = true;
     SaveSoon();
-    for (auto& p : P) if (!p.tabs.empty() && p.t().visits) { p.t().items.clear(); Arrange(p); Load(p, p.t()); }
+    for (auto& p : P) if (p.last() >= 0 && p.t().visits) { p.t().items.clear(); Arrange(p); Load(p, p.t()); }
     Toast(L"History cleared");
 }
 void DockEntries(Menu& k) {
@@ -169,7 +170,7 @@ void ButtonEntries(Menu& k, const J& it) {
         vector<wstring> dirs;
         for (auto& x : it[L"items"].a) if (x[L"type"].str() == L"path") if (wstring d = Expand(x[L"path"].str()); IsDir(d)) dirs.push_back(d);
         k.add(L"Open all its folders in tabs", [dirs] { for (auto& d : dirs) NewTab(A(), d, false); }, !dirs.empty());
-    } else if (t == L"tabs") { k.add(L"Open these tabs", [it] { OpenTabSet(it); }); k.add(L"Open in the other pane", [it] { if (!dual) Do(L"dual"); act = 1 - act; OpenTabSet(it); }); }
+    } else if (t == L"tabs") { k.add(L"Open these tabs", [it] { OpenTabSet(it); }); k.add(L"Open in the other pane", [it] { Use(Across(act)); OpenTabSet(it); }); }
     else if (t == L"run") {
         k.add(L"Run", [it] { RunButton(it); });
         EditEntries(k, {}, ScriptIn(it[L"command"].str()));
@@ -214,7 +215,7 @@ void ButtonEntries(Menu& k, const J& it) {
     else if (in({ L"back", L"forward", L"up", L"refresh", L"path" })) DoEntries(k, { L"back", L"forward", L"up", L"refresh", L"-", L"path", L"history" });
     else if (in({ L"details", L"thumbs-on", L"thumbs", L"pics", L"list", L"view-default", L"view-reset", L"hidden", L"checks", L"grid" })) DoEntries(k, { L"details", L"pics", L"list", L"thumbs-on", L"-", L"hidden", L"checks", L"grid", L"-", L"view-default", L"view-reset" });
     else if (id == L"flat") { Flat now = A().t().flat; auto f = [&](const wchar_t* s, Flat x) { k.add(s, [x] { SetFlat(A(), x); }, true, now == x); }; f(L"Grouped by folder", Flat::Grouped); f(L"Files in one list", Flat::Files); f(L"Files and folders in one list", Flat::Mixed); f(L"Off", Flat::Off); }
-    else if (in({ L"tree", L"detail", L"bottom" })) DoEntries(k, { L"tree", L"detail", L"bottom", L"output" });
+    else if (in({ L"tree", L"detail", L"left", L"right", L"bottom" })) DoEntries(k, { L"left", L"right", L"bottom", L"-", L"tree", L"detail", L"output" });
     else if (in({ L"output", L"shell" })) { DoEntries(k, { L"output" }); DockEntries(k); }
     else if (in({ L"newtab", L"closetab", L"reopen", L"grouptab" })) DoEntries(k, { L"newtab", L"reopen", L"closetab", L"grouptab" });
     else if (in({ L"new-addon", L"addons", L"reload", L"guide" })) DoEntries(k, { L"addons", L"new-addon", L"reload", L"guide" });
@@ -224,25 +225,56 @@ void ButtonEntries(Menu& k, const J& it) {
 void UpdateMenu(POINT q) { Menu k; k.add(L"Update and restart", [] { Restart(); }); k.add(L"Quit Tandem", [] { Quit(); }); k.show(q); }
 
 // ---------- tabs ----------
-void StripMenu(int pi, POINT q) {  // the empty part beside the tabs, and the button for a new one
-    act = pi;
-    Pane& p = P[pi];
+void HideEntries(Menu& k, int i) {
+    wstring name = i == LEFT ? L"left panel" : i == RIGHT ? L"right panel" : L"bottom panel";
+    if (i < LEFT) return;
+    k.add(i == BOTTOM ? L"Usual height" : L"Usual width", [i] { UsualSize(i); }, P[i].shut || P[i].size != kDockSizes[i]);
+    k.add(P[i].shut ? L"Expand the " + name : L"Collapse the " + name, [i] { ShutDock(i, !P[i].shut); });
+    k.add(L"Hide the " + name + (i == BOTTOM ? L"\tCtrl+J" : L""), [i] { HideDock(i); });
+}
+// Opens one of Tandem's own apps in this dock, or brings it here.
+void OpenIn(int pi, DockTab* in) {
+    if (in->frame) Redock(HeldIn(in), pi);
+    else if (Place w = PlaceOf(in)) { if (w.dock != pi) MoveTabs(w.dock, { w.tab }, pi); else ShowApp(in); }
+    else { KeepHome(AppKey(HeldIn(in)), pi); OpenOwn(in, pi); }
+}
+void OpenEntries(Menu& k, int pi) {
+    k.add(L"Details", [pi] { OpenIn(pi, InfoTab()); });
+    k.add(L"Folder tree", [pi] { OpenIn(pi, &treeTab); });
+    k.add(ShellTitle(), [pi] { OpenShell(); if (auto r = LastRun()) if (Place w = PlaceOf(&r->cv); w && w.dock != pi) { MoveTabs(w.dock, { w.tab }, pi); FocusDock(pi); } });
+    vector<std::pair<int, wstring>> away;
+    for (auto& t : tools) if (PlaceOf(t.get()).dock != pi) away.push_back({ t->id, t->title });
+    if (!away.empty()) k.sep();
+    for (auto& x : away) k.add(L"Bring " + x.second + L" here", [pi, id = x.first] { if (auto* t = ToolById(id)) OpenIn(pi, t); });
+}
+void OpenMenu(int pi, POINT q) {
     Menu k;
-    k.add(L"New tab\tCtrl+T", [] { Do(L"newtab"); });
+    k.add(L"A folder", [pi] { NewFolderTab(pi); });
+    OpenEntries(k, pi);
+    k.show(q);
+}
+void StripMenu(int pi, POINT q) {  // the empty part beside the tabs, and the button for a new one
+    Pane& p = P[pi];
+    if (p.last() >= 0) Use(pi);
+    Menu k;
+    k.add(L"New tab\tCtrl+T", [pi] { NewFolderTab(pi); });
     k.add(L"This PC in a new tab", [pi] { NewTab(P[pi], L""); });
     Menu in = k.sub(L"New tab in");
     for (auto& x : KnownPlaces()) in.add(x.first, [pi, d = x.second] { NewTab(P[pi], d); });
-    in.add(L"Recycle Bin", [pi] { act = pi; OpenPlace(kBinPlace, true); });
-    k.add(L"Reopen closed tab\tCtrl+Shift+T", [] { Do(L"reopen"); }, !p.closedTabs.empty());
+    in.add(L"Recycle Bin", [pi] { Use(pi); OpenPlace(kBinPlace, true); });
+    Menu here = k.sub(L"Open here");
+    OpenEntries(here, pi);
+    k.add(L"Reopen closed tab\tCtrl+Shift+T", [pi] { Reopen(P[pi]); }, !p.closedTabs.empty());
     k.sep();
     k.add(L"All tabs", [pi, q] { TabListMenu(pi, q); });
     k.add(L"Close other tabs", [pi] { Pane& p = P[pi]; CloseTabs(p, [&p](int j) { return j != p.cur; }); Redraw(); SaveSoon(); }, p.tabs.size() > 1);
+    if (pi > MID2) { k.sep(); HideEntries(k, pi); }
     k.show(q);
 }
 
 // ---------- the path row ----------
 void PathMenu(int pi, POINT q) {
-    act = pi;
+    Use(pi);
     Tab& t = P[pi].t();
     Menu k;
     wstring path = t.path;
@@ -273,7 +305,7 @@ void PickKind(int pi, int what) {  // 0 none, 1 folders, 2 files
     SelChanged(p);
 }
 void StatusMenu(int pi, const wstring& says, POINT q) {
-    act = pi;
+    Use(pi);
     Tab& t = P[pi].t();
     Menu k;
     if (!t.filter.empty()) { k.add(L"Clear the filter\tEsc", [pi] { P[pi].t().filter.clear(); Arrange(P[pi]); Redraw(); }); k.sep(); }
@@ -288,7 +320,7 @@ void StatusMenu(int pi, const wstring& says, POINT q) {
     k.show(q);
 }
 
-// ---------- dividers, the bottom panel and messages ----------
+// ---------- dividers, the docks and messages ----------
 void SplitMenu(POINT q) {
     Menu k;
     k.add(L"Make both panes the same width", [] { split = .5; Layout(); SaveSoon(); }, fabs(split - .5) > .001);
@@ -296,34 +328,27 @@ void SplitMenu(POINT q) {
     k.add(L"One pane", [] { Do(L"dual"); });
     k.show(q);
 }
-void SideMenu(POINT q) {
+void DockMenu(int i, POINT q) {
+    if (i <= MID2) { StripMenu(i, q); return; }
     Menu k;
-    k.add(L"Usual width", [] { detailW = 280; Layout(); SaveSoon(); }, detailW != 280);
-    k.add(L"Hide the details pane", [] { Do(L"detail"); });
-    k.show(q);
-}
-void DockMenu(POINT q) {
-    Menu k;
-    DockEntries(k);
-    k.sep();
-    k.add(L"Close all tools", [] { vector<int> ids; for (auto& t : tools) if (!t->frame) ids.push_back(t->id); for (int i : ids) CloseTool(i); }, std::any_of(tools.begin(), tools.end(), [](auto& t) { return !t->frame; }));
-    k.add(L"Usual height", [] { dockShut = false; dockH = 240; if (front) front->fit = true; Layout(); SaveSoon(); }, dockShut || dockH != 240);
-    k.add(L"Hide the bottom panel\tCtrl+J", [] { HideDock(); });
+    if (i == BOTTOM) { DockEntries(k); k.sep(); }
+    vector<int> ids;
+    for (auto& t : P[i].tabs) if (auto* x = HeldIn(t->in).t) ids.push_back(x->id);
+    k.add(L"Close all tools", [ids] { for (int id : ids) CloseTool(id); }, !ids.empty());
+    HideEntries(k, i);
     k.show(q);
 }
 void ToolMenu(int id, POINT q) {
     auto t = ToolById(id);
-    if (!t) { DockMenu(q); return; }
+    if (!t) return;
+    int dock = PlaceOf(t).dock;
     Menu k;
-    if (!Seen(*t)) k.add(L"Show", [id] { if (auto t = ToolById(id)) { ShowDock(t); FocusTool(); } });
+    if (!Seen(*t)) k.add(L"Show", [id] { if (auto t = ToolById(id)) { ShowApp(t); FocusDock(PlaceOf(t).dock); } });
     if (!t->status.empty()) k.add(L"Copy the message", [s = t->status] { CopyText(s, L"Copied"); });
-    if (t->frame) k.add(L"Move to the bottom panel", [id] { if (auto t = ToolById(id)) Redock({ t }); });
+    if (t->frame) k.add(L"Move back into Tandem", [id] { if (auto t = ToolById(id)) Redock({ t }); });
     else k.add(L"Move to its own window", [id] { if (auto t = ToolById(id)) Undock({ t }); });
     k.add(L"Close", [id] { CloseTool(id); });
-    k.add(L"Close the other tools", [id] { vector<int> ids; for (auto& t : tools) if (t->id != id && !t->frame) ids.push_back(t->id); for (int i : ids) CloseTool(i); }, std::any_of(tools.begin(), tools.end(), [id](auto& t) { return t->id != id && !t->frame; }));
-    if (t->frame) { k.show(q); return; }
-    k.sep();
-    k.add(L"Hide the bottom panel\tCtrl+J", [] { HideDock(); });
+    if (dock > MID2) { k.sep(); HideEntries(k, dock); }
     k.show(q);
 }
 void ToastMenu(POINT q) {
@@ -337,13 +362,12 @@ void ToastMenu(POINT q) {
 bool AreaMenu(POINT q) {
     POINT at = q;
     ClientToScreen(wnd, &at);
-    if (dual && PtInRect(&splitR, q)) { SplitMenu(at); return true; }
-    if (showDetail && PtInRect(&sideR, q)) { SideMenu(at); return true; }
-    if (dockOn && PtInRect(&dockBar, q)) { DockMenu(at); return true; }
-    for (int i = 0; i < 2; i++) if (dual || i == act) {
-        if (PtInRect(&P[i].tabsR, q)) { StripMenu(i, at); return true; }
+    if (int i = EdgeAt(q); i == MID) { SplitMenu(at); return true; } else if (i > MID2) { DockMenu(i, at); return true; }
+    for (int i = 0; i < DOCKS; i++) if (DockUp(i)) {
+        if (PtInRect(&P[i].tabsR, q)) { if (i == BOTTOM) DockMenu(i, at); else StripMenu(i, at); return true; }
         if (PtInRect(&P[i].pathR, q)) { PathMenu(i, at); return true; }
         if (PtInRect(&P[i].statR, q)) { StatusMenu(i, L"", at); return true; }
+        if (i > MID2 && PtInRect(&P[i].rc, q)) { DockMenu(i, at); return true; }
     }
     return false;
 }
@@ -379,13 +403,13 @@ void InfoMenu(POINT q) {  // where nothing else is
         k.add(L"Properties\tAlt+Enter", [] { Do(L"properties"); });
         k.sep();
     }
-    k.add(L"Usual width", [] { detailW = 280; Layout(); SaveSoon(); }, detailW != 280);
-    k.add(L"Hide the details pane", [] { Do(L"detail"); });
+    k.add(L"Close the details", [] { CloseApp(&I); });
+    if (int i = PlaceOf(&I).dock; i > MID2) HideEntries(k, i);
     k.show(q);
 }
 void NameMenu(const wstring& full, POINT q) {
     Menu k;
-    k.add(L"Rename\tF2", [] { SetFocus(A().list); BeginRename(A()); });
+    k.add(L"Rename\tF2", [] { Do(L"rename"); });
     k.add(L"Copy the name", [full] { CopyText(Leaf(full), L"Copied " + Leaf(full)); });
     k.add(L"Copy the path", [full] { CopyText(full, L"Copied " + full); });
     if (!A().t().results.empty()) k.add(L"Show in its folder", [full] { NewTab(A(), Parent(full)); A().t().wantFocus = Leaf(full); });

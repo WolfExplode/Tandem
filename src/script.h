@@ -113,11 +113,12 @@ inline const wchar_t* kPrelude = LR"JS(
           focus: function (k) { native('panel.focus', no, k); },
           front: function () { native('panel.front', no); },
           get seen() { return native('panel.seen', no) === true; },
+          get folder() { return native('panel.folder', no) || ''; },
           close: function () { native('panel.close', no); }
         };
         function run(f, v) { if (!f) return; var r = f(v, p); if (r && typeof r.then === 'function') r.then(null, report); }
         var bs = o.buttons || [];
-        no = native('panel.open', { title: o.title, height: o.height, fields: o.fields || [], views: o.views, buttons: bs.map(function (b) { return b.label; }) },
+        no = native('panel.open', { title: o.title, height: o.height, dock: o.dock, icon: o.icon, fields: o.fields || [], views: o.views, buttons: bs.map(function (b) { return b.label; }) },
           reg(function (i, v) { run(bs[i].run, v); }), reg(function (v) { run(o.change, v); }), reg(function () { if (o.close) o.close(); }), reg(o.cell && function (k, v) { var r = o.cell(k, v, p); if (r && typeof r.then === 'function') r.then(null, report); }), o.rows || null, id,
           reg(o.view && function (what, k, ids, more) { var r = o.view(what, k, ids, more, p); if (r && typeof r.then === 'function') r.then(null, report); }));
         run(o.change, p.values);

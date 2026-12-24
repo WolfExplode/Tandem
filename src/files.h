@@ -270,7 +270,7 @@ inline wstring RenamePath(const wstring& from, const wstring& to) {
 // Terminal: in the console, as if in a window of its own. App: a program with its own window; what it prints is shown, and it outlives Tandem.
 // Hidden: only an addon sees the output. Window: a real console window. Detached: on its own.
 enum class How { Terminal, App, Hidden, Window, Detached };
-// How something in the bottom panel is shown: its own window, and the one around that once it has been taken off the panel.
+// How an app in a dock is shown: its own window, and the one around that once it has been taken out of the docks.
 struct DockTab { HWND h = nullptr, frame = nullptr, kept = nullptr; };  // kept: what had the keyboard in there
 struct ConView : DockTab {
     bool follow = true;           // stay at the end as lines arrive

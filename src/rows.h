@@ -1,4 +1,4 @@
-// Rows of small controls that an addon lays out inside its panel, such as the rules in Find files. Included by dock.h.
+// Rows of small controls that an addon lays out inside its panel, such as the rules in Find files. Included by panel.h.
 #pragma once
 void Themed(HWND h, const wchar_t* dark);
 

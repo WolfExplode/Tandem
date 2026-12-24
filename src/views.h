@@ -1,4 +1,4 @@
-// Long lists and colored code inside an addon's panel, such as the changes and the diff of the Git addon. Included by dock.h.
+// Long lists and colored code inside an addon's panel, such as the changes and the diff of the Git addon. Included by panel.h.
 // They are drawn a line at a time, so a list can have many thousands of lines.
 #pragma once
 J Fail(const wstring& s);

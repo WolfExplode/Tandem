@@ -1,4 +1,4 @@
-// How buttons, tick boxes and lists look in the panels. Windows still runs them; only the drawing is ours. Included by dock.h.
+// How buttons, tick boxes and lists look in the panels. Windows still runs them; only the drawing is ours. Included by panel.h.
 #pragma once
 bool Hovered(HWND h) { POINT p; GetCursorPos(&p); return WindowFromPoint(p) == h; }
 // Answers NM_CUSTOMDRAW for a button. "main" is the one Enter presses; "quiet" has no box until pointed at, and "away" leaves its place empty.

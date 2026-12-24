@@ -1,4 +1,4 @@
-// The tools in the bottom panel, which addons fill with fields. Included by main.cpp.
+// Tools: panels that addons fill with fields, rows and lists. Included by main.cpp.
 #pragma once
 
 wstring WinText(HWND h) { if (!h) return L""; int n = GetWindowTextLengthW(h); wstring s(n, 0); GetWindowTextW(h, s.data(), n + 1); return s; }
@@ -48,7 +48,8 @@ void CloseTool(int id, bool replaced) {
     auto at = std::find_if(tools.begin(), tools.end(), [&](auto& t) { return t->id == id; });
     if (at == tools.end()) return;
     ToolPanel* t = at->get();
-    LeaveFront(t, replaced);
+    if (Place w = PlaceOf(t); w && replaced) { P[w.dock].tabs[w.tab]->in = nullptr; if (P[w.dock].placed == t) P[w.dock].placed = nullptr; }  // its tab waits for the new one
+    else DropApp(t);
     int cb = t->closed;
     wstring owner = t->owner;
     HWND tips = t->rw.tips;
@@ -57,7 +58,6 @@ void CloseTool(int id, bool replaced) {
     DropFrame(*t);
     tools.erase(at);
     StopJobs(owner);
-    if (!replaced && !P[0].tabs.empty()) { Layout(); SaveSoon(); }
     if (js && cb) js->Call(cb, J::Array());
 }
 // The height that shows all the fields under each other, for panels where rows need the space beside them.
@@ -189,6 +189,9 @@ J PanelOp(const wstring& op, const J& a) {
         tp.id = next++;
         tp.title = o[L"title"].str(L"Tool");
         tp.owner = a.at(6).str();
+        tp.dock = o[L"dock"].str();
+        tp.icon = o[L"icon"].str();
+        if (!tp.dock.empty() && DockNamed(tp.dock) < 0) return Fail(L"There is no dock called \"" + tp.dock + L"\". Use left, middle, middle2, right or bottom");
         tp.tall = o[L"height"].i();
         // Opening a tool again starts it afresh in the tab it had.
         size_t slot = tools.size();
@@ -234,7 +237,9 @@ J PanelOp(const wstring& op, const J& a) {
         tp.busy = false;
         if (a.at(5).t == J::Arr) SetRows(tp, a.at(5));
         if (frame) PlaceFrame(frame);
-        if (!frame && OpensOut(tp)) Undock({ &tp }); else ShowDock(&tp);
+        Held x{ &tp };
+        bool waits = std::any_of(std::begin(P), std::end(P), [&](Pane& p) { return std::any_of(p.tabs.begin(), p.tabs.end(), [&](auto& t) { return !t->in && t->app == AppKey(x); }); });
+        if (!frame && !waits && OpensOut(AppKey(x))) Undock(x); else { if (!frame) AddApp(x); ShowApp(&tp); }
         if (!tp.views.empty()) { SetFocus(tp.views[0]->h); return tp.id; }
         if (!FocusRow(tp)) for (auto& f : tp.f) if (f.type != L"check" && (f.type != L"folder" || tp.f.size() < 2)) { SetFocus(f.h); SendMessageW(f.h, EM_SETSEL, 0, -1); break; }
         return tp.id;
@@ -261,7 +266,15 @@ J PanelOp(const wstring& op, const J& a) {
         InvalidateRect(f.h, nullptr, FALSE);
     }
     if (op == L"panel.seen") return J(seen);
-    if (op == L"panel.front") { ShowDock(&tp); return J(); }
+    if (op == L"panel.front") { ShowApp(&tp); return J(); }
+    if (op == L"panel.folder") {  // the folder used last in the group its tab is in, or else the active one
+        if (Place w = PlaceOf(&tp)) if (Pane& p = P[w.dock]; p.tabs[w.tab]->group) {
+            Tab* best = nullptr;
+            for (auto& x : p.tabs) if (!x->isApp() && x->group == p.tabs[w.tab]->group && (!best || x->used > best->used)) best = x.get();
+            if (best) return best->path;
+        }
+        return A().t().path;
+    }
     if (op == L"panel.focus") {
         if (!seen) return J();
         if (auto* v = ViewByKey(tp, a.at(1).str())) SetFocus(v->h);
@@ -292,31 +305,62 @@ J PanelOp(const wstring& op, const J& a) {
     if (op == L"panel.close") CloseTool(tp.id);
     return J();
 }
-// What the bottom panel holds, for the next start. Programs in the console end with Tandem, so only the tools come back.
-J DockState() {
+// The tools that are open, for the next start, and which of them and of Tandem's own have a window of their own.
+J ToolsJ() {
     for (HWND f : frames) KeepPlace(f);
-    J d, ts = J::Array();
-    for (auto& t : tools) { J x; ts.push(x.set(L"addon", t->owner).set(L"title", t->title).set(L"fit", J(t->fit)).set(L"front", J(t.get() == front))); }
-    return d.set(L"on", J(dockOn)).set(L"shut", J(dockShut)).set(L"console", J(conOpen)).set(L"tools", ts);
+    J r = J::Array();
+    for (auto& t : tools) { J x; r.push(x.set(L"key", AppKey({ t.get() })).set(L"fit", J(t->fit))); }
+    for (DockTab* o : { InfoTab(), &treeTab }) if (o->frame) { J x; r.push(x.set(L"key", AppKey(HeldIn(o)))); }
+    return r;
 }
-// A tool is opened again by its addon's command of the same name. Those without one, such as a question halfway through something, stay closed.
-void RestoreDock(const J& d) {
-    if (d.t != J::Obj) return;
-    int seen = 0;
-    bool wanted = false;  // a tool was in view, rather than the console
-    for (auto& x : d[L"tools"].a) {
-        wstring addon = x[L"addon"].str(), title = x[L"title"].str();
-        wanted |= x[L"front"].b();
-        for (auto& c : vector<Command>(commands)) if (js && c.owner == addon && c.title.substr(0, c.title.find(L'\t')) == title) { js->Call(c.cb, J::Array()); break; }
-        for (auto& t : tools) if (t->owner == addon && t->title == title) { t->fit = x[L"fit"].b(true); if (x[L"front"].b()) seen = t->id; }
+// A tool is opened again by its addon's command of the same name, into the tab that waits for it. Those without one, such as a question halfway through something, stay closed.
+void RestoreTools(const J& d) {
+    vector<Tab*> was;
+    int in = act;
+    vector<std::pair<bool, bool>> up;
+    for (auto& p : P) { was.push_back(p.tabs.empty() ? nullptr : &p.now()); up.push_back({ p.on, p.shut }); }
+    bool two = dual;
+    for (auto& x : d.a) {
+        wstring key = x[L"key"].str(), addon = key.substr(0, key.find(L'|')), title = key.substr(key.find(L'|') + 1);
+        if (key == L"|details") OpenOwn(InfoTab()); else if (key == L"|tree") OpenOwn(&treeTab);
+        else for (auto& c : vector<Command>(commands)) if (js && c.owner == addon && c.title.substr(0, c.title.find(L'\t')) == title) { js->Call(c.cb, J::Array()); break; }
+        for (auto& t : tools) if (t->owner == addon && t->title == title) t->fit = x[L"fit"].b(true);
     }
-    conOpen = d[L"console"].b();
-    front = ToolById(seen);
-    if (front && front->frame) front = nullptr;
-    if (!front && wanted && !conOpen) for (auto& t : tools) if (!t->frame) front = t.get();
-    dockOn = d[L"on"].b() && (front || conOpen || !wanted);
-    dockShut = dockOn && d[L"shut"].b();
+    for (int i = 0; i < DOCKS; i++) {  // everything as it was, without the tabs that nothing came for
+        Pane& p = P[i];
+        for (int k = (int)p.tabs.size() - 1; k >= 0; k--) if (p.tabs[k]->isApp() && !p.tabs[k]->in) { if (was[i] == p.tabs[k].get()) was[i] = nullptr; TakeTab(i, k); }
+        for (int k = 0; k < (int)p.tabs.size(); k++) if (p.tabs[k].get() == was[i]) p.cur = k;
+        p.on = up[i].first && !p.tabs.empty(); p.shut = up[i].second;
+        for (auto& t : p.tabs) t->raised = false;
+        if (!p.tabs.empty()) p.now().used = ++useCount;
+    }
+    dual = two;
+    Use(in);
+    FixAct();
+    TidyGroups();
     Layout();
+}
+// Sessions from before there were docks: two panes, a tree on the left, details on the right and tools at the bottom.
+void OldDocks(J& s) {
+    J ps = s[L"panes"];
+    if (ps.a.empty() || ps.a.size() > 2) return;
+    auto dock = [&](bool on, int size) { J d; return d.set(L"on", J(on)).set(L"size", size).set(L"tabs", J::Array()); };
+    auto app = [](const wstring& key) { J t; return t.set(L"app", key); };
+    while (ps.a.size() < 2) ps.push(J());
+    J left = dock(s[L"tree"].b(), kDockSizes[LEFT]), right = dock(s[L"details"].b(), s[L"sideWidth"].i(kDockSizes[RIGHT])), low = dock(s[L"bottom"][L"on"].b(), s[L"bottomHeight"].i(s[L"consoleHeight"].i(kDockSizes[BOTTOM])));
+    if (s[L"tree"].b()) left.set(L"tabs", J::Array().push(app(L"|tree")));
+    if (s[L"details"].b()) right.set(L"tabs", J::Array().push(app(L"|details")));
+    J ts = J::Array(), all = J::Array();
+    for (auto& x : s[L"bottom"][L"tools"].a) {
+        wstring key = x[L"addon"].str() + L"|" + x[L"title"].str();
+        J t;
+        all.push(t.set(L"key", key).set(L"fit", J(x[L"fit"].b(true))));
+        if (s[L"floats"][key.c_str()][L"out"].b()) continue;
+        if (x[L"front"].b()) low.set(L"cur", (int)ts.a.size());
+        ts.push(app(key));
+    }
+    low.set(L"tabs", ts).set(L"shut", J(s[L"bottom"][L"shut"].b()));
+    s.set(L"panes", ps.push(left).push(right).push(low)).set(L"tools", all);
 }
 void MakeDock() {
     WNDCLASSEXW rc{ sizeof rc, CS_HREDRAW | CS_VREDRAW, RowsProc, 0, 0, hInst, nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"TandemRows" };

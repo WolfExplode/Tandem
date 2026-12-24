@@ -1,4 +1,4 @@
-// The console: where programs started from Tandem run, each in a tab of the bottom panel with a view of its own. Included by main.cpp.
+// The console: where programs started from Tandem run, each in a tab with a view of its own. Included by main.cpp.
 #pragma once
 
 int conW = 7, conH = 15;  // size of a character
@@ -6,11 +6,19 @@ int conW = 7, conH = 15;  // size of a character
 bool ConLive(const Run& r) { return !r.done && r.in; }
 TermPos ConFrom(const Run& r) { return std::min(r.cv.a, r.cv.b); }
 TermPos ConTo(const Run& r) { return std::max(r.cv.a, r.cv.b); }
-// How many characters fit, worked out from the window around it so that it is right before the console has been opened.
-SIZE ConSize(HWND frame = nullptr) {
+// How many characters fit, worked out from the space around it so that it is right before it has been opened.
+SIZE ConSize(const ConView* v = nullptr) {
     RECT r;
-    GetClientRect(frame ? frame : wnd, &r);
-    return { std::clamp<LONG>((r.right - S(12) - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)) / conW, 20, 500), std::clamp<LONG>(((frame ? r.bottom : DockHeight(r.bottom, dockH)) - S(DOCK_BAR + 6)) / conH, 2, 200) };
+    GetClientRect(v && v->frame ? v->frame : wnd, &r);
+    int w = r.right, h = r.bottom - S(DOCK_BAR);
+    if (!v || !v->frame) {
+        Place at = PlaceOf(v);
+        int i = at ? at.dock : HomeOf(L"|program");
+        h = DockHeight(r.bottom, P[BOTTOM].size) - S(STRIP);
+        if (i != BOTTOM && DockOpen(i)) { w = Width(P[i].rc); h = Height(P[i].rc) - S(STRIP); }
+        else if (i != BOTTOM) { w = S(P[i].size); h = Height(middleR) - S(STRIP); }
+    }
+    return { std::clamp<LONG>((w - S(12) - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)) / conW, 20, 500), std::clamp<LONG>((h - S(6)) / conH, 2, 200) };
 }
 int ConPage(const Run& r) { RECT c; GetClientRect(r.cv.h, &c); return std::max(1, (int)(c.bottom - S(6)) / conH); }
 int64_t ConTop(const Run& r) {
@@ -33,7 +41,7 @@ void ConScroll(Run& r, int64_t to) {
 }
 void ConFit(Run& r) {  // tells the program how much room it has
     if (!r.term || (r.cv.frame && IsIconic(r.cv.frame))) return;
-    SIZE z = ConSize(r.cv.frame);
+    SIZE z = ConSize(&r.cv);
     auto& t = *r.term;
     int rows = t.raw ? 1 : z.cy;
     if (t.cols != z.cx || t.rows != rows) {
@@ -45,28 +53,14 @@ void ConFit(Run& r) {  // tells the program how much room it has
     ConSync(r);
 }
 wstring RunLabel(const Run& r) { return r.title + (!r.done ? r.stopped ? L"  \u2022 stopping" : L"  \u2022 running" : r.stopped ? L"  \u2022 stopped" : r.code ? L"  \u2022 failed (" + std::to_wstring((int)r.code) + L")" : L"  \u2022 done"); }
-void RunChanged(const Run& r) {  // whether it is running, which the bar or its own window says
-    InvalidateRect(wnd, &dockBar, FALSE);
+void RunChanged(const Run& r) {  // whether it is running, which its tab or its own window says
+    InvalidateRect(wnd, nullptr, FALSE);
     if (r.cv.frame) { SetWindowTextW(r.cv.frame, RunLabel(r).c_str()); InvalidateRect(r.cv.frame, nullptr, FALSE); }
 }
-// The program the console shows, out of those in the panel.
-void SetShown(std::shared_ptr<Run> r) {
-    bool keys = GetFocus() == ConWnd();
-    shown = r;
-    Layout();
-    if (r) ConFit(*r);
-    if (keys) SetFocus(ConWnd());
-}
-std::shared_ptr<Run> NextRun(const std::shared_ptr<Run>& r) {  // the one beside it on the bar
-    std::shared_ptr<Run> n;
-    size_t at = std::find(runs.begin(), runs.end(), r) - runs.begin();
-    for (size_t i = 0; i < runs.size(); i++) if (i != at && runs[i]->term && !runs[i]->cv.frame && (!n || i <= at + 1)) n = runs[i];
-    return n;
-}
 void ShowRun(std::shared_ptr<Run> r) {
-    if (r->cv.frame) { RaiseFrame(r->cv.frame); return; }
-    SetShown(r);
-    ShowDock(nullptr);
+    AddApp({ nullptr, r });
+    if (Place w = PlaceOf(&conTab)) TakeTab(w.dock, w.tab);  // the empty console has done its work
+    ShowApp(&r->cv);
     ConFit(*r);
 }
 // Ctrl+C first, so that a program can finish its file. It is ended if it is still there a little later, or if asked again.
@@ -81,17 +75,17 @@ void StopRun(std::shared_ptr<Run> r) {
 }
 void DropRun(std::shared_ptr<Run> r) {
     if (std::find(runs.begin(), runs.end(), r) == runs.end()) return;
-    if (r == shown) SetShown(NextRun(r));
+    DropApp(&r->cv);
     if (r->cv.h) DestroyWindow(std::exchange(r->cv.h, nullptr));
     DropFrame(r->cv);
     std::erase(runs, r);
-    InvalidateRect(wnd, &dockBar, FALSE);
+    InvalidateRect(wnd, nullptr, FALSE);
 }
 void CloseRun(std::shared_ptr<Run> r) {
     if (!r->done && r->how != How::App) { StopRun(r); return; }  // a program with a window of its own just leaves the list
     DropRun(r);
 }
-bool Finished(const std::shared_ptr<Run>& r) { return r->done && !r->cv.frame; }  // and in the panel
+bool Finished(const std::shared_ptr<Run>& r) { return r->done && !r->cv.frame; }  // and in a dock
 bool AnyFinished() { return std::any_of(runs.begin(), runs.end(), [](auto& r) { return Finished(r) && r->term; }); }
 void CloseFinished() { for (auto& r : vector<std::shared_ptr<Run>>(runs)) if (Finished(r)) DropRun(r); }
 void PullLog(std::shared_ptr<Run> r) {
@@ -108,7 +102,9 @@ void PullLog(std::shared_ptr<Run> r) {
     if (!r->term->reply.empty()) TypeInto(r, std::exchange(r->term->reply, L""));
     if (r->quiet && !Trim(in).empty()) {
         r->quiet = false;
-        if (!DockUp() || (!front && (!shown || shown->done))) ShowRun(r);  // don't push aside a tool, or something that is still going
+        Place w = PlaceOf(&r->cv);
+        if (w && DockOpen(w.dock)) { Held on = HeldIn(AppIn(w.dock)); if (on.own == &conTab || (on.r && on.r->done)) ShowRun(r); }  // don't push aside a folder, a tool or something that is still going
+        else ShowRun(r);
     }
     if (r->cv.b.line && ConTo(*r).line >= r->term->end()) r->cv.a = r->cv.b = {};
     ConSync(*r);
@@ -122,7 +118,7 @@ std::shared_ptr<Run> Launch(RunOpts o, wstring& err, std::function<void(std::sha
     if (o.cwd.empty()) o.cwd = A().t().path;
     if (o.title.empty() && !o.args.empty()) o.title = Leaf(o.args[0]);
     o.env.push_back({ L"TANDEM_PATH", A().t().path });
-    o.env.push_back({ L"TANDEM_OTHER", P[1 - act].t().path });
+    o.env.push_back({ L"TANDEM_OTHER", P[Other()].t().path });
     auto r = StartProgram(o, err, PullLog, [then](std::shared_ptr<Run> r) {
         PullLog(r);
         if (r->term) {
@@ -139,8 +135,8 @@ std::shared_ptr<Run> Launch(RunOpts o, wstring& err, std::function<void(std::sha
     r->id = nextRun++;
     if (r->term) { r->cv.h = MakeConView(); Themed(r->cv.h, L"DarkMode_Explorer"); }
     runs.push_back(r);
-    if (runs.size() > 30) for (auto& o : vector<std::shared_ptr<Run>>(runs)) if (Finished(o) && o != shown) { DropRun(o); break; }
-    if (r->term && !r->quiet) ShowRun(r);
+    if (runs.size() > 30) for (auto& o : vector<std::shared_ptr<Run>>(runs)) if (Finished(o) && !Seen(o->cv)) { DropRun(o); break; }
+    if (r->term && !r->quiet) ShowRun(r); else if (r->term) { AddApp({ nullptr, r }); Layout(); }
     InvalidateRect(wnd, nullptr, FALSE);
     return r;
 }
@@ -218,7 +214,7 @@ void OpenShell(const wstring& dir = L"", const wstring& with = L"", bool admin =
     if (o.title.size() > 4 && Ext(o.title) == L".exe") o.title.resize(o.title.size() - 4);
     auto r = Launch(o, err);
     if (!r) { Toast(err); return; }
-    if (r == shown) SetFocus(r->cv.h);
+    if (Seen(r->cv)) SetFocus(r->cv.h);
 }
 
 // ---------- drawing ----------
@@ -289,65 +285,8 @@ wstring RunTime(const Run& r) {
     return b;
 }
 void ConMenu(POINT at, std::shared_ptr<Run> r);
-void DockMenu(POINT q);
+void DockMenu(int i, POINT q);
 void ToolMenu(int id, POINT q);
-void FocusTool() { SetFocus(!front ? ConWnd() : GetNextDlgTabItem(front->h, nullptr, FALSE)); }
-void PaintDockBar(HDC dc, const std::function<bool(const RECT&)>& isHot) {
-    Fill(dc, dockBar, C::bar);
-    Fill(dc, { dockBar.left, dockBar.top, dockBar.right, dockBar.top + S(1) }, C::line);
-    int ex = dockBar.right - S(4);
-    auto word = [&](const wstring& s, const wstring& tip, COLORREF c, std::function<void(bool)> f) {
-        int w = TextW(dc, s, fSmall) + S(18);
-        ex -= w;
-        RECT q{ ex, dockBar.top + S(3), ex + w, dockBar.bottom - S(2) };
-        if (isHot(q)) Fill(dc, q, C::hot);
-        Text(dc, s, q, fSmall, c, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        AddZone(q, tip, f, DockMenu);
-    };
-    word(L"Hide", L"Ctrl+J opens it again. Tools stay open and programs keep running", C::dim, [](bool) { HideDock(); });
-    if (!front && shown && !shown->done) word(shown->stopped && shown->in ? L"Stop now" : L"Stop", shown->stopped ? L"End it without waiting" : shown->in ? L"Presses Ctrl+C, and ends the program if it is still there after 3 seconds" : L"Ends the program", C::warn, [](bool) { StopRun(shown); });
-    if (AnyFinished()) word(L"Close finished", L"", C::dim, [](bool) { CloseFinished(); });
-    word(ShellTitle(), L"Opens in this folder. Ctrl+click for administrator", C::dim, [](bool ctrl) { OpenShell(L"", L"", ctrl); });
-    int ox = dockBar.left + S(6);
-    auto chip = [&](const wstring& s, int w, bool on, COLORREF ink) {
-        RECT q{ ox, dockBar.top + S(4), ox + w, dockBar.bottom - S(3) }, x{ q.right - S(20), q.top, q.right, q.bottom };
-        Round(dc, q, S(4), on ? C::sel : isHot(q) ? C::hot : C::bar);
-        Text(dc, s, { q.left + S(8), q.top, x.left, q.bottom }, fSmall, ink);
-        if (isHot(x)) Round(dc, x, S(4), C::hot);
-        Text(dc, L"\uE711", x, fTiny, C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        ox += w + S(4);
-        return std::pair{ q, x };
-    };
-    for (auto& t : tools) {
-        if (t->frame) continue;
-        int left = ex - ox - S(4), w = std::min({ TextW(dc, t->title, fSmall) + S(34), S(240), left });
-        if (left < S(50)) break;
-        auto [q, x] = chip(t->title, w, t.get() == front, t.get() == front ? C::text : C::dim);
-        AddZone(q, t->status, [id = t->id](bool) { if (auto* t = ToolById(id)) { ShowDock(t); FocusTool(); } }, [id = t->id](POINT q) { ToolMenu(id, q); }, [id = t->id] { CloseTool(id); });
-        zones.back().pull = [id = t->id](POINT p) { if (auto* t = ToolById(id)) Undock({ t }, &p); };
-        AddZone(x, L"Close", [id = t->id](bool) { CloseTool(id); }, [id = t->id](POINT q) { ToolMenu(id, q); });
-    }
-    // The newest programs that fit, plus the one on show.
-    struct Chip { std::shared_ptr<Run> r; wstring s; int w; };
-    vector<Chip> chips;
-    int room = ex - ox - S(6);
-    for (size_t i = runs.size(); i-- > 0;) {
-        auto r = runs[i];
-        if (!r->term || r->cv.frame) continue;
-        wstring s = RunLabel(*r);
-        int w = std::min(TextW(dc, s, fSmall) + S(34), S(240));
-        if (room < w + S(4)) { if (r != shown) continue; while (!chips.empty() && room < w + S(4)) { room += chips.back().w + S(4); chips.pop_back(); } }
-        room -= w + S(4);
-        chips.push_back({ r, s, w });
-    }
-    for (auto c = chips.rbegin(); c != chips.rend(); ++c) {
-        auto r = c->r;
-        auto [q, x] = chip(c->s, c->w, r == shown && !front, r->done && r->code && !r->stopped ? C::warn : r->done ? C::dim : C::accent);
-        AddZone(q, r->command.substr(0, 600) + (r->cwd.empty() ? L"" : L"\nin " + r->cwd) + L"\n" + RunTime(*r), [r](bool) { ShowRun(r); SetFocus(r->cv.h); }, [r](POINT p) { ShowRun(r); ConMenu(p, r); }, [r] { CloseRun(r); });
-        zones.back().pull = [r](POINT p) { Undock({ nullptr, r }, &p); };
-        AddZone(x, r->done || r->how == How::App ? L"Close" : L"Stop", [r](bool) { CloseRun(r); }, [r](POINT p) { ShowRun(r); ConMenu(p, r); });
-    }
-}
 
 // ---------- typing and the mouse ----------
 void SetClip(const wstring& s) {
@@ -372,19 +311,20 @@ void ConPaste(const std::shared_ptr<Run>& to) {
 }
 void ConAll(Run& r) { r.cv.a = { r.term->first(), 0 }; r.cv.b = { r.term->end(), 0 }; ConSync(r); }
 void ConMenu(POINT at, std::shared_ptr<Run> r) {
-    if (!r) { DockMenu(at); return; }
+    if (!r) { DockMenu(std::max(0, PlaceOf(&conTab).dock), at); return; }
     HMENU m = CreatePopupMenu();
     auto add = [&](int id, const wchar_t* s, bool on = true) { AppendMenuW(m, on ? 0 : MF_GRAYED, id, s); };
     bool out = r->cv.frame;
+    int dock = PlaceOf(&r->cv).dock;
     add(1, L"Copy\tCtrl+C", r->cv.a != r->cv.b); add(2, L"Copy everything"); add(3, L"Copy the command"); add(4, L"Paste\tCtrl+V", ConLive(*r)); add(5, L"Select all");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    add(13, out ? L"Move to the bottom panel" : L"Move to its own window"); add(6, L"Clear"); add(7, L"Stop", !r->done); add(8, L"Close", r->done || r->how == How::App);
-    if (!out) { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); add(9, ShellTitle().c_str()); if (ShellTitle() != L"Command Prompt") add(12, L"Command Prompt"); add(10, L"Close finished programs", AnyFinished()); add(11, L"Hide the bottom panel\tCtrl+J"); }
+    add(13, out ? L"Move back into Tandem" : L"Move to its own window"); add(6, L"Clear"); add(7, L"Stop", !r->done); add(8, L"Close", r->done || r->how == How::App);
+    if (!out) { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); add(9, ShellTitle().c_str()); if (ShellTitle() != L"Command Prompt") add(12, L"Command Prompt"); add(10, L"Close finished programs", AnyFinished()); if (dock == BOTTOM) add(11, L"Hide the bottom panel\tCtrl+J"); }
     int c = ShowMenu(m, at, true);
     DestroyMenu(m);
     if (!r->cv.h) return;  // it has been closed
     if (c == 1) ConCopy(*r); else if (c == 2) SetClip(r->term->all()); else if (c == 3) SetClip(r->command); else if (c == 4) ConPaste(r); else if (c == 5) ConAll(*r);
-    else if (c == 6) { r->term->clear(); r->cv.a = r->cv.b = {}; ConSync(*r); } else if (c == 7) StopRun(r); else if (c == 8) CloseRun(r); else if (c == 9) OpenShell(L"", L"", CtrlHeld()); else if (c == 12) OpenShell(L"", L"cmd.exe", CtrlHeld()); else if (c == 10) CloseFinished(); else if (c == 11) HideDock();
+    else if (c == 6) { r->term->clear(); r->cv.a = r->cv.b = {}; ConSync(*r); } else if (c == 7) StopRun(r); else if (c == 8) CloseRun(r); else if (c == 9) OpenShell(L"", L"", CtrlHeld()); else if (c == 12) OpenShell(L"", L"cmd.exe", CtrlHeld()); else if (c == 10) CloseFinished(); else if (c == 11) HideDock(dock);
     else if (c == 13) { if (r->cv.frame) Redock({ nullptr, r }); else Undock({ nullptr, r }); }
 }
 TermPos ConAt(const Run& r, int x, int y, bool round) {
@@ -421,7 +361,7 @@ LRESULT CALLBACK ConProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Buffered(h, dc, [&](HDC d, RECT r) { PaintConsole(d, r, run.get()); }); EndPaint(h, &ps); return 0; }
     case WM_PRINTCLIENT: { RECT r; GetClientRect(h, &r); PaintConsole((HDC)w, r, run.get()); return 0; }
     case WM_SIZE: if (on) { SetTimer(h, 1, 150, nullptr); ConSync(*run); } return 0;  // programs redraw everything when their window changes, so wait for the last of it
-    case WM_TIMER: KillTimer(h, 1); if (on && (run->cv.frame || (run == shown && ConsoleUp()))) ConFit(*run); return 0;
+    case WM_TIMER: KillTimer(h, 1); if (on && Seen(run->cv)) ConFit(*run); return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS: InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_VSCROLL: {
         SCROLLINFO s{ sizeof s, SIF_ALL };
@@ -482,7 +422,7 @@ LRESULT CALLBACK ConProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if ((k == VK_PRIOR || k == VK_NEXT) && (shift || !ConLive(*run))) { ConScroll(*run, std::max(ConTop(*run) + (k == VK_PRIOR ? -1 : 1) * ConPage(*run), run->term->first())); return 0; }
         if (k == VK_INSERT && shift) { ConPaste(run); return 0; }
         if (!ConLive(*run)) {
-            if (k == VK_ESCAPE) { if (run->cv.frame) CloseRun(run); else SetFocus(A().list); return 0; }
+            if (k == VK_ESCAPE) { if (run->cv.frame) CloseRun(run); else FocusHome(); return 0; }
             if (k == VK_HOME) ConScroll(*run, run->term->first()); else if (k == VK_END) ConScroll(*run, run->term->end());
             else if (k == VK_UP || k == VK_DOWN) ConScroll(*run, std::max(ConTop(*run) + (k == VK_UP ? -1 : 1), run->term->first()));
             break;
@@ -522,6 +462,6 @@ void ConFonts() {
 void MakeConsole() {
     WNDCLASSEXW wc{ sizeof wc, CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW, ConProc, 0, 0, hInst, nullptr, nullptr, nullptr, nullptr, L"TandemConsole" };
     RegisterClassExW(&wc);
-    con = MakeConView();
+    con = conTab.h = MakeConView();
     ShowScrollBar(con, SB_VERT, FALSE);
 }

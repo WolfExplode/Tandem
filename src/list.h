@@ -54,7 +54,7 @@ LRESULT CALLBACK ListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     Tab& t = p.t();
     POINT q{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
-    auto activate = [&] { if (act != pi) { act = pi; Redraw(); SetTimer(wnd, 7, 60, nullptr); PostUI([] { Fire(L"active", A().t().path); }); } if (GetFocus() != h) SetFocus(h); };
+    auto activate = [&] { if (act != pi) { Use(pi); Redraw(); SetTimer(wnd, 7, 60, nullptr); PostUI([] { Fire(L"active", A().t().path); }); } if (GetFocus() != h) SetFocus(h); };
     auto scrollTo = [&](int y) { if (edMode == Ed::Rename) EndEdit(true); t.scroll = y; Arrange(p); };
     switch (m) {
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Buffered(h, dc, [&](HDC d, RECT r) { PaintList(p, d, r); }); EndPaint(h, &ps); return 0; }
@@ -254,7 +254,7 @@ LRESULT CALLBACK ListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case VK_INSERT: if (f >= 0 && f < (int)t.vis.size()) { Entry& e = t.items[t.vis[f]]; e.sel = !e.sel; t.focus = t.anchor = std::min(f + 1, (int)t.vis.size() - 1); Reveal(p, t.focus); SelChanged(p); } return 0;
         case VK_RETURN: OpenItem(p, f, false, ctrl); return 0;
         case VK_BACK: Do(L"up"); return 0;
-        case VK_TAB: if (dual) { act = 1 - pi; SetFocus(A().list); Redraw(); } return 0;
+        case VK_TAB: if (int i = Other(); Browsing(i)) { Use(i); SetFocus(A().list); Redraw(); } return 0;
         case VK_ESCAPE: if (t.loading && t.flat != Flat::Off) *t.enough = true; else if (!t.filter.empty()) { t.filter.clear(); Arrange(p); Redraw(); } else if (!t.results.empty()) Back(p); else SelectOnly(p, -1); return 0;
         }
         break;

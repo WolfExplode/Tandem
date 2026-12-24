@@ -14,7 +14,10 @@ $env:TEMP = $env:TMP = "$work\temp"  # what the addons leave there goes with the
 $exe = "$PSScriptRoot\..\Tandem\Tandem.exe"
 $jobs = @(
     foreach ($t in 'run', 'runaway', 'tools', 'meta', 'exif', 'bars', 'find', 'quicklook') { Start-Process $exe -PassThru -ArgumentList '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
-    foreach ($t in 'resize', 'look', 'look2', 'look3', 'look4', 'look5', 'look6', 'look7', 'tray', 'menus', 'projects', 'undock', 'assets') { Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 55, "`"$exe`"", '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
+    foreach ($t in 'resize', 'look', 'look2', 'look3', 'look4', 'look5', 'look6', 'look7', 'tray', 'menus', 'projects', 'undock', 'docks', 'assets') { Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 55, "`"$exe`"", '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
+    # Starts from an older session, and restarts once.
+    python "$PSScriptRoot\oldsession.py" $env:TANDEM_FIXTURE "$work\data\session"
+    Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 55, "`"$exe`"", '--test', "`"$PSScriptRoot\session.js`"", '--data', "`"$work\data\session`""
     # The apps, from Tandem's side.
     $env:TANDEM_APPS = "$PSScriptRoot\..\Tandem\apps"; Start-Process $exe -PassThru -ArgumentList '--test', "`"$PSScriptRoot\apps.js`"", '--data', "`"$work\data\apps`""; $env:TANDEM_APPS = ''
     # The Git test comes in six parts, on repositories it makes itself.
@@ -32,8 +35,8 @@ $jobs = @(
 $env:TEMP, $env:TMP = $temp
 $jobs | Wait-Process -Timeout 90 -ErrorAction SilentlyContinue
 foreach ($j in $jobs) { if (-not $j.HasExited) { Write-Output "FAIL  didn't close: $((Get-CimInstance Win32_Process -Filter "ProcessId=$($j.Id)").CommandLine)"; $j.Kill() } }
-foreach ($i in 1..100) { if (Test-Path "$work\out\update.txt") { break }; Start-Sleep -Milliseconds 200 }  # written by the second copy
-Get-Content "$work\out\result.txt", "$work\out\runaway.txt", "$work\out\tools.txt", "$work\out\meta.txt", "$work\out\exif.txt", "$work\out\bars.txt", "$work\out\console*.txt", "$work\out\find.txt", "$work\out\quicklook.txt", "$work\out\path.txt", "$work\out\tray.txt", "$work\out\menus.txt", "$work\out\projects.txt", "$work\out\undock.txt", "$work\out\assets.txt", "$work\out\apps.txt", "$work\out\git*.txt", "$work\out\update.txt"
+foreach ($i in 1..100) { if ((Test-Path "$work\out\update.txt") -and (Test-Path "$work\out\session.txt")) { break }; Start-Sleep -Milliseconds 200 }  # written by their second copies
+Get-Content "$work\out\result.txt", "$work\out\runaway.txt", "$work\out\tools.txt", "$work\out\meta.txt", "$work\out\exif.txt", "$work\out\bars.txt", "$work\out\console*.txt", "$work\out\find.txt", "$work\out\quicklook.txt", "$work\out\path.txt", "$work\out\tray.txt", "$work\out\menus.txt", "$work\out\projects.txt", "$work\out\undock.txt", "$work\out\docks.txt", "$work\out\session.txt", "$work\out\assets.txt", "$work\out\apps.txt", "$work\out\git*.txt", "$work\out\update.txt"
 python "$PSScriptRoot\checkmeta.py" $env:TANDEM_FIXTURE
 python -B "$PSScriptRoot\apps.py" "$work\apps"  # the apps by themselves. After the rest, as encoding keeps the PC busy. Needs what is in apps\requirements.txt
 Write-Output "Pictures to look over: $work\out"

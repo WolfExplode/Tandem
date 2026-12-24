@@ -22,7 +22,7 @@ app.button({
 | `app.button({label, icon, tip, run, ctrl, source})` | Toolbar button. `ctrl` runs on Ctrl+click. `icon` is an emoji or a Segoe MDL2 code. `source` is the path of a script the button runs, such as a `.py`, and adds "Edit the script it runs" to its menu |
 | `app.command({title, key, group, run, source})` | Entry in the Tools menu, with a shortcut such as `'Ctrl+Shift+K'`. `group` puts it in a submenu. `run` gets `{held}`, true while the key repeats. If it returns `false`, the key does what it usually does. `source` works as for a button |
 | `app.menu({label, group, when(items), run(items)})` | Right-click entry. `label` can be a function of the items that gives the text, or `''` to leave the entry out |
-| `app.panel({title, fields, buttons, change})` | A form in a tab of the bottom panel (see below) |
+| `app.panel({title, fields, buttons, change})` | A form in a tab, in any of the docks (see below) |
 | `app.mark(path, {color, icon})` | Colors a name or puts a mark beside it. `null` clears it. Set these again each time the addon loads |
 | `app.column({title, width, align, value(item)})` | Column. Return text, a number, or `{text, sort}`; promises work too |
 | `app.detail({label, value(item)})` | Line in the Details pane |
@@ -33,7 +33,7 @@ app.button({
 | `app.marks({path: {color, icon}, ...})` | All of this addon's marks at once, replacing the ones it set this way before. Other addons' marks and rules win |
 | `app.markRule('*.psd', {color, icon})` | The same for every name that fits a pattern. A mark on the file itself wins |
 | `app.on('open', (item, {ctrl, tab}) => ...)` | Runs before something is opened. Return `true` to take over |
-| `app.on('navigate' / 'select' / 'start' / 'moved' / 'active' / 'focus', fn)` | Runs when that happens. `active` is the other pane being picked, `focus` is Tandem coming to the front. `navigate` gets `(path, {from, active})`, `moved` gets `[[from, to], ...]` |
+| `app.on('navigate' / 'select' / 'start' / 'moved' / 'active' / 'focus', fn)` | Runs when that happens. `active` is another pane or folder tab being picked, `focus` is Tandem coming to the front. `navigate` gets `(path, {from, active})`, `moved` gets `[[from, to], ...]` |
 
 ## Panels
 
@@ -50,12 +50,13 @@ app.panel({
 ```
 
 - Field `type`: `'text'` (the default), `'number'` (`null` when empty), `'check'`, `'choice'` (with `options`), `'folder'`, `'area'` or `'button'` (a quiet one that calls `cell` with its `key`; `set` gives it its text)
-- Each panel is a tab in the bottom panel, beside the other tools and the console, and several can be open at once. Opening one with the same title again starts it afresh in the same tab. A panel out of view keeps working: its methods still apply. The user can move a panel to a window of its own; nothing changes for the addon
+- Each panel is a tab, and several can be open at once. `dock` says where it would like to open: `'left'`, `'middle'`, `'middle2'`, `'right'` or `'bottom'` (the default). Once the user has moved it, it opens where they put it. `icon` is what its tab shows, as for a button; without one it is that of the button with the same label. Opening one with the same title again starts it afresh in the same tab. A panel out of view keeps working: its methods still apply. The user can move a panel to another dock, among the folders or to a window of its own; nothing changes for the addon, but it can become narrow or tall
 - A panel still open when Tandem closes is opened again at the next start, by running the addon's command with the same title as the panel. What was typed in it isn't kept. Give the two different titles if the panel shouldn't come back
 - `height` asks for more room than usual, in pixels. The user can drag it smaller
 - Closing a panel stops the searches, conversions and other long tasks its addon started, as `app.stop()` does. `close: () => …` runs when it is closed
 - `change` runs when the panel opens and shortly after each edit. Enter presses the first button and Esc closes the panel
 - The panel has `.values`, `.set(key, value)`, `.preview(text or lines)`, `.status(text)`, `.button(position, {label, hidden})`, `.show(keys, on)` (fields start out of sight with `hidden: true`) and `.close()`
+- `.folder` is the folder the panel is about. That is the active one, unless its tab is in a group with folders: then it is the one used last in that group, and `active` runs when it may have changed. `git.js` goes by it, so that one tab group can hold a project
 
 `rename.js` is a full example.
 

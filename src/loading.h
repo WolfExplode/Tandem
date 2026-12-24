@@ -38,7 +38,7 @@ vector<Entry> DriveItems(bool all = true) {
 }
 // Puts what was read on show, in whichever tab still wants it.
 void Finish(int gen, std::shared_ptr<Loaded> L, bool keep, bool last) {
-    for (int i = 0; i < 2; i++) for (auto& tp : P[i].tabs) {
+    for (int i = 0; i < DOCKS; i++) for (auto& tp : P[i].tabs) {
         Tab& t = *tp;
         if (t.gen != gen) continue;
         std::unordered_set<wstring> sel;
@@ -174,7 +174,7 @@ void Load(Pane& p, Tab& t, bool keep) {
 wstring TreePath(HTREEITEM i);
 // Fresh facts about one drive arrived: every This PC on show takes them in.
 void DrivesChanged() {
-    for (auto& p : P) for (auto& tp : p.tabs) if (Tab& t = *tp; IsDrives(t) && !t.loading) {
+    for (auto& p : P) for (auto& tp : p.tabs) if (Tab& t = *tp; !t.isApp() && IsDrives(t) && !t.loading) {
         std::set<wstring> sel;
         wstring foc = t.focus >= 0 && t.focus < (int)t.vis.size() ? t.items[t.vis[t.focus]].name : L"";
         for (auto& e : t.items) if (e.sel) sel.insert(e.name);
@@ -231,6 +231,7 @@ void ApplyView(Tab& t) {
     t.show = v[L"columns"].list();
 }
 void EndEdit(bool commit);
+void ShowFolder(Pane& p);
 void NewTab(Pane& p, const wstring& path, bool focus = true);
 bool ShellName(const wstring& p);
 void OpenShellName(Pane& p, const wstring& name, bool tab);
@@ -246,6 +247,7 @@ void Go(Pane& p, wstring path, bool push = true) {
             path = Parent(path);
         }
     }
+    ShowFolder(p);
     Tab& t = p.t();
     Visited(path);
     if (t.lock && !SameText(t.path, path)) { NewTab(p, path); p.t().wantFocus = focus; return; }  // a locked tab stays where it is
@@ -278,14 +280,23 @@ TabGroup* GroupBy(int id);
 void TidyGroups();
 void SaveSoon();
 int NearestTab(const Pane& p, int i, int notIn);
+void Layout();
+std::unique_ptr<Tab> TakeTab(int i, int k);
+void CloseApp(DockTab* in);
+void FixAct();
 void SetTab(Pane& p, int i) {
     EndEdit(true);
+    if (p.tabs.empty()) { Layout(); return; }
     p.cur = std::clamp(i, 0, (int)p.tabs.size() - 1);
-    if (auto g = GroupBy(p.t().group)) g->shut = false;
-    Arrange(p);
-    Load(p, p.t());
+    Tab& t = p.now();
+    t.used = ++useCount;
+    if (auto g = GroupBy(t.group)) g->shut = false;
+    if (p.placed != (t.isApp() ? (const void*)t.in : &p)) Layout();
+    if (!t.isApp()) { Arrange(p); Load(p, t); }
     Redraw();
 }
+// Brings the folder back into view where an app covers it.
+void ShowFolder(Pane& p) { if (int i = p.last(); !p.folder() && i >= 0) SetTab(p, i); }
 void NewTab(Pane& p, const wstring& path, bool focus) {
     if (ShellName(path)) { OpenShellName(p, path, true); return; }
     auto t = std::make_unique<Tab>();
@@ -293,37 +304,21 @@ void NewTab(Pane& p, const wstring& path, bool focus) {
     if (!t->path.empty() && !IsDir(t->path) && Exists(t->path)) { t->wantFocus = Leaf(t->path); t->path = Parent(t->path); }  // a file: its folder, with the file selected
     t->deep = t->path;
     ApplyView(*t);
-    if (!p.tabs.empty()) t->group = p.t().group;  // opened from a tab in a group, so it joins
+    if (!p.tabs.empty()) t->group = p.now().group;  // opened from a tab in a group, so it joins
     p.tabs.insert(p.tabs.begin() + (p.tabs.empty() ? 0 : p.cur + 1), std::move(t));
     SaveSoon();
     if (focus) SetTab(p, p.tabs.size() == 1 ? 0 : p.cur + 1); else Redraw();
 }
 void CloseTab(Pane& p, int i) {
-    if (p.tabs.size() < 2) return;
+    int pi = (int)(&p - P);
     if (p.tabs[i]->lock) { Toast(L"This tab is locked"); return; }
+    if (p.tabs[i]->isApp()) { CloseApp(p.tabs[i]->in); return; }
+    if (pi <= MID2 && std::count_if(p.tabs.begin(), p.tabs.end(), [](auto& t) { return !t->isApp(); }) < 2) return;  // the last folder stays
     p.closedTabs.push_back(TabJ(*p.tabs[i]));
     *p.tabs[i]->stop = true;
-    p.tabs.erase(p.tabs.begin() + i);
-    int next = p.cur > i || p.cur == (int)p.tabs.size() ? p.cur - 1 : p.cur;
-    p.cur = std::min(p.cur, (int)p.tabs.size() - 1);
-    if (int k = NearestTab(p, next, 0); k >= 0) next = k;
-    SetTab(p, next);
-    TidyGroups();
-    SaveSoon();
-}
-// Moves a tab to position "to", in the same pane or the other one.
-void MoveTab(int from, int i, int dest, int to) {
-    EndEdit(true);
-    Pane &a = P[from], &b = P[dest];
-    if (i < 0 || i >= (int)a.tabs.size() || (from != dest && a.tabs.size() < 2)) return;
-    auto t = std::move(a.tabs[i]);
-    a.tabs.erase(a.tabs.begin() + i);
-    if (from == dest && to > i) to--;
-    to = std::clamp(to, 0, (int)b.tabs.size());
-    b.tabs.insert(b.tabs.begin() + to, std::move(t));
-    if (from != dest) SetTab(a, std::min(a.cur > i ? a.cur - 1 : a.cur, (int)a.tabs.size() - 1));
-    act = dest;
-    SetTab(b, to);
+    TakeTab(pi, i);
+    FixAct();
+    SetTab(p, p.cur);
     TidyGroups();
     SaveSoon();
 }
@@ -353,7 +348,7 @@ void ShowResults(Pane& p, const wstring& title, vector<Entry> v, vector<wstring>
     Watch((int)(&p - P));
     InvalidateRect(wnd, nullptr, FALSE);
 }
-void Refresh() { for (auto& p : P) Load(p, p.t()); }
+void Refresh() { for (auto& p : P) if (p.last() >= 0) Load(p, p.t()); }
 void SetFlat(Pane& p, Flat f) {
     Tab& t = p.t();
     if (t.path.empty() || !t.results.empty()) { Toast(L"Flat view needs a folder"); return; }

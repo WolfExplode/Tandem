@@ -8,8 +8,8 @@ void SelectOnly(Pane& p, int v);
 
 struct InfoZone { RECT r; wstring tip; std::function<void()> click; std::function<void(POINT)> menu; int star = 0; };
 struct Shared { wstring text; int have = 0, can = 0; bool same = true; };
-struct InfoPane {
-    HWND h = nullptr, edit = nullptr;
+struct InfoPane : DockTab {
+    HWND edit = nullptr;
     vector<InfoZone> z;
     int hot = -1, down = -1, scroll = 0, height = 0, grab = -1, gen = 0, stars = 0;
     vector<wstring> want;            // what is selected
@@ -23,6 +23,7 @@ struct InfoPane {
     vector<wstring> order;           // editable fields from top to bottom
     vector<Change> clip;             // copied details
 } I;
+DockTab* InfoTab() { return &I; }
 std::map<wstring, vector<wstring>> usedValues;  // typed before, offered again
 Pool metaPool(1, true);
 std::atomic<int> metaBusy{ 0 };
@@ -49,7 +50,7 @@ void StartInfo(const wstring& key);
 void EndInfo(bool commit);
 // Reads the details of the selection in the background. "force" rereads the same files.
 void InfoSync(bool force) {
-    if (!showDetail || A().tabs.empty()) return;
+    if (!Seen(I) || A().tabs.empty()) return;
     auto want = Selected(A());
     vector<FILETIME> stamps;
     { Tab& t = A().t(); for (int i : t.vis) if (t.items[i].sel) stamps.push_back(t.items[i].mt); }
@@ -280,7 +281,7 @@ void SyncSections() {
     for (auto& x : sections) x.token = 0;  // answers still on their way are now out of date
     if (sections.empty()) return;
     PostUI([] {
-        if (!js || !showDetail || A().tabs.empty()) return;
+        if (!js || !Seen(I) || A().tabs.empty()) return;
         J items = SelectedJ(A().t());
         for (size_t i = 0; i < sections.size(); i++) {
             bool on = !items.a.empty() && (!sections[i].when || js->Call(sections[i].when, J::Array().push(items)).b());
@@ -311,6 +312,8 @@ void StarMenu(int now, POINT q);
 void TagMenu(const wstring& tag, bool can, bool all, POINT q);
 void SectionMenu(int i, POINT q);
 void InfoMenu(POINT q);
+
+void SyncDetails() { InfoSync(); SyncSections(); }
 
 // ---------- drawing ----------
 int InfoText(HDC dc, const wstring& s, RECT r, HFONT f, COLORREF c, int lines) {  // wraps, and returns the height used
@@ -800,7 +803,7 @@ void MakeInfo() {
 }
 // First field, for Ctrl+E.
 void EditDetails() {
-    if (!showDetail) Do(L"detail");
+    if (!Seen(I)) Do(L"detail");
     I.resume = L"";
     if (I.loaded && I.want == Selected(A()) && !I.want.empty()) { UpdateWindow(I.h); for (auto& k : I.order) if (k != L"tags") { StartInfo(k); return; } }
     for (auto& f : kFields) if (f.main & (KindOf(Selected(A()).empty() ? L"" : Selected(A())[0], false))) { I.resume = f.key; break; }
@@ -809,6 +812,7 @@ void EditDetails() {
 
 // ---------- the palette ----------
 // One box (Ctrl+K) that finds any command, addon tool, open tab or folder by a few letters of its name.
+void PickOne(int pi, int k);
 struct PalItem { wstring title, hint; wchar_t glyph; std::function<void()> run; int score = 0; CodeAt at; wstring script; };  // at, script: what made it, for Edit
 struct Palette { HWND h = nullptr, edit = nullptr; vector<PalItem> all, show; int at = 0, top = 0; } pal;
 constexpr int PAL_ROWS = 11;
@@ -838,7 +842,7 @@ void PalFill() {
     for (auto& a : kActs) if (wcscmp(a.act, L"palette")) pal.all.push_back({ a.title, a.key, a.glyph ? a.glyph : a.pic == 2 ? L'\uE8B7' : a.pic ? L'\uE8FD' : L'\uE89F', [n = wstring(a.act)] { Do(n); } });
     for (auto& c : commands) { size_t t = c.title.find(L'\t'); pal.all.push_back({ c.title.substr(0, t), t == wstring::npos ? c.group : c.title.substr(t + 1), 0xEA86, [cb = c.cb] { if (js) js->Call(cb, J::Array()); }, 0, c.at, c.script }); }
     std::set<wstring> seen;
-    for (int i = 0; i < 2; i++) if (dual || i == act) for (int k = 0; k < (int)P[i].tabs.size(); k++) { Tab& t = *P[i].tabs[k]; if (i == act && k == P[i].cur) continue; pal.all.push_back({ Title(t), L"Tab: " + t.path, 0xE7C3, [i, k] { if (k < (int)P[i].tabs.size()) { act = i; SetTab(P[i], k); } } }); }
+    for (int i = 0; i < DOCKS; i++) if (i > MID2 || DockUp(i)) for (int k = 0; k < (int)P[i].tabs.size(); k++) { Tab& t = *P[i].tabs[k]; if (i == act && k == P[i].cur) continue; pal.all.push_back({ Title(t), t.isApp() ? L"Tab" : L"Tab: " + t.path, 0xE7C3, [i, k] { if (k < (int)P[i].tabs.size()) { OpenDock(i); PickOne(i, k); } } }); }
     auto place = [&](const wstring& name, const wstring& path) { if (!path.empty() && seen.insert(Lower(path)).second) pal.all.push_back({ name, path, 0xE838, [path] { Go(A(), path); } }); };
     for (auto& a : setJ[L"aliases"].o) place(a.first, a.second.str());
     for (auto n : { L"Desktop", L"Documents", L"Downloads", L"Pictures", L"Videos", L"Music", L"Home" }) place(n, Alias(L"/" + wstring(n)));
