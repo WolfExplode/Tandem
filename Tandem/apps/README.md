@@ -24,7 +24,6 @@ They look for other programs on the PATH. Pictures also lets you choose the fold
 
 - **Click** a button to open the app with the selected files. If its window is open and not busy, that window takes the new selection.
 - **Ctrl+click** repeats the app's last job on the selection, without a window.
-- **Right-click** files for both, under Apps.
 - When a job ends, Tandem says how it went and selects the new files. Ctrl+Z removes them. "Undo the last renames by an app" (Ctrl+K) puts names back.
 
 Colors follow Tandem's theme when a window opens. Settings are in `data/apps`. The Translate key is stored there as plain text.

@@ -48,16 +48,13 @@ void CloseTool(int id, bool replaced) {
     auto at = std::find_if(tools.begin(), tools.end(), [&](auto& t) { return t->id == id; });
     if (at == tools.end()) return;
     ToolPanel* t = at->get();
-    if (t == front) {
-        LeaveDock();
-        front = tools.size() < 2 || replaced ? nullptr : at + 1 != tools.end() ? at[1].get() : at[-1].get();
-        if (!front && !conOpen && !replaced) dockOn = dockShut = false;
-    }
+    LeaveFront(t, replaced);
     int cb = t->closed;
     wstring owner = t->owner;
     HWND tips = t->rw.tips;
-    DestroyWindow(t->h);
     if (tips) DestroyWindow(tips);
+    DestroyWindow(t->h);
+    DropFrame(*t);
     tools.erase(at);
     StopJobs(owner);
     if (!replaced && !P[0].tabs.empty()) { Layout(); SaveSoon(); }
@@ -120,7 +117,8 @@ bool PickFolder(wstring& path) {
     d->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
     if (!path.empty() && SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&it)))) d->SetFolder(it.Get());
     it.Reset();
-    if (FAILED(d->Show(wnd)) || FAILED(d->GetResult(&it))) return false;
+    Modal hold;
+    if (FAILED(d->Show(hold.own)) || FAILED(d->GetResult(&it))) return false;
     path = OpSink::Path(it.Get());
     return !path.empty();
 }
@@ -194,9 +192,11 @@ J PanelOp(const wstring& op, const J& a) {
         tp.tall = o[L"height"].i();
         // Opening a tool again starts it afresh in the tab it had.
         size_t slot = tools.size();
-        for (size_t i = 0; i < tools.size(); i++) if (tools[i]->title == tp.title && tools[i]->owner == tp.owner) { slot = i; CloseTool(tools[i]->id, true); break; }
+        HWND frame = nullptr;
+        for (size_t i = 0; i < tools.size(); i++) if (tools[i]->title == tp.title && tools[i]->owner == tp.owner) { slot = i; frame = std::exchange(tools[i]->frame, nullptr); CloseTool(tools[i]->id, true); break; }
         tools.insert(tools.begin() + std::min(slot, tools.size()), std::move(made));
-        tp.h = CreateWindowExW(WS_EX_CONTROLPARENT, L"TandemPanel", L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 10, 10, wnd, nullptr, hInst, nullptr);
+        tp.h = CreateWindowExW(WS_EX_CONTROLPARENT, L"TandemPanel", L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 10, 10, frame ? frame : wnd, nullptr, hInst, nullptr);
+        tp.frame = frame;
         tp.press = a.at(1).i(); tp.change = a.at(2).i(); tp.closed = a.at(3).i(); tp.cell = a.at(4).i(); tp.view = a.at(7).i();
         tp.busy = true;
         auto mk = [&](const wchar_t* cls, const wstring& text, DWORD st, int id, DWORD ex = 0) { HWND h = CreateWindowExW(ex, cls, text.c_str(), WS_CHILD | WS_VISIBLE | st, 0, 0, 10, 10, tp.h, (HMENU)(INT_PTR)id, hInst, nullptr); SendMessageW(h, WM_SETFONT, (WPARAM)fUi, 0); return h; };
@@ -233,7 +233,8 @@ J PanelOp(const wstring& op, const J& a) {
         ThemePanel(tp);
         tp.busy = false;
         if (a.at(5).t == J::Arr) SetRows(tp, a.at(5));
-        ShowDock(&tp);
+        if (frame) PlaceFrame(frame);
+        if (!frame && OpensOut(tp)) Undock({ &tp }); else ShowDock(&tp);
         if (!tp.views.empty()) { SetFocus(tp.views[0]->h); return tp.id; }
         if (!FocusRow(tp)) for (auto& f : tp.f) if (f.type != L"check" && (f.type != L"folder" || tp.f.size() < 2)) { SetFocus(f.h); SendMessageW(f.h, EM_SETSEL, 0, -1); break; }
         return tp.id;
@@ -241,7 +242,7 @@ J PanelOp(const wstring& op, const J& a) {
     ToolPanel* t = ToolById(a.at(0).i());
     if (!t) return J();  // it has been closed
     ToolPanel& tp = *t;
-    bool seen = t == front && DockUp();
+    bool seen = Seen(tp);
     if (op == L"panel.values") return PanelValues(tp);
     if (op == L"panel.set") PanelSet(tp, a.at(1).str(), a.at(2));
     if (op == L"panel.rows") { SetRows(tp, a.at(1)); PlacePanel(tp); FocusRow(tp); }
@@ -271,7 +272,7 @@ J PanelOp(const wstring& op, const J& a) {
         for (auto& v : tp.views) if (std::find(keys.begin(), keys.end(), v->key) != keys.end()) v->away = !a.at(2).b(true);
         for (auto& f : tp.f) if (std::find(keys.begin(), keys.end(), f.key) != keys.end()) f.away = !a.at(2).b(true);
         tp.fit = true;
-        if (seen) Layout();
+        if (tp.frame) PlacePanel(tp); else if (seen) Layout();
     }
     if (op == L"panel.button") {
         int i = a.at(1).i();
@@ -293,6 +294,7 @@ J PanelOp(const wstring& op, const J& a) {
 }
 // What the bottom panel holds, for the next start. Programs in the console end with Tandem, so only the tools come back.
 J DockState() {
+    for (HWND f : frames) KeepPlace(f);
     J d, ts = J::Array();
     for (auto& t : tools) { J x; ts.push(x.set(L"addon", t->owner).set(L"title", t->title).set(L"fit", J(t->fit)).set(L"front", J(t.get() == front))); }
     return d.set(L"on", J(dockOn)).set(L"shut", J(dockShut)).set(L"console", J(conOpen)).set(L"tools", ts);
@@ -309,7 +311,9 @@ void RestoreDock(const J& d) {
         for (auto& t : tools) if (t->owner == addon && t->title == title) { t->fit = x[L"fit"].b(true); if (x[L"front"].b()) seen = t->id; }
     }
     conOpen = d[L"console"].b();
-    front = seen ? ToolById(seen) : wanted && !conOpen && !tools.empty() ? tools.back().get() : nullptr;
+    front = ToolById(seen);
+    if (front && front->frame) front = nullptr;
+    if (!front && wanted && !conOpen) for (auto& t : tools) if (!t->frame) front = t.get();
     dockOn = d[L"on"].b() && (front || conOpen || !wanted);
     dockShut = dockOn && d[L"shut"].b();
     Layout();

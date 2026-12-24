@@ -184,7 +184,7 @@ void SetRows(ToolPanel& tp, const J& rows) {
     if (!asked) for (auto& c : tp.rw.c) if (c.key == had && !had.empty()) { SetFocus(c.h); if (c.type == L"text") SendMessageW(c.h, EM_SETSEL, from, to); }
 }
 bool FocusRow(ToolPanel& tp) {
-    if (&tp != front || !DockUp()) { for (auto& c : tp.rw.c) c.focus = false; return false; }  // out of view
+    if (!Seen(tp)) { for (auto& c : tp.rw.c) c.focus = false; return false; }  // out of view
     for (auto& c : tp.rw.c) if (c.focus) { c.focus = false; SetFocus(c.h); ShowCell(tp, c.h); if (c.type == L"text") SendMessageW(c.h, EM_SETSEL, 0, -1); return true; }
     return false;
 }

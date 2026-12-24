@@ -157,7 +157,7 @@ J Host(const wstring& op, const J& a) {
     else if (op == L"reg.status") statusCbs.push_back({ a.at(1).i(), a.at(2).i() });
     else if (op == L"status.now") { for (auto& c : statusCache) c.second.at = 0; InvalidateRect(wnd, nullptr, FALSE); }
     else if (op == L"watch") WatchFolders(S0(0), a.at(1).list(), a.at(2).i());
-    else if (op == L"showing") return J(testMode || (IsWindowVisible(wnd) && !IsIconic(wnd)));
+    else if (op == L"showing") return J(testMode || (IsWindowVisible(wnd) && !IsIconic(wnd)) || FramesUp());
     else if (op == L"marks") {
         auto& set = markSets[S0(0)];
         set.clear();
@@ -235,7 +235,7 @@ J Host(const wstring& op, const J& a) {
     else if (op == L"error") AddonError(S0(0));
     else if (op == L"log") LogLine(U8(S0(0) + L": " + S0(1)));
     else if (op == L"ask") { wstring s = S0(1); if (testMode) return testAnswer.empty() ? s : std::exchange(testAnswer, L""); return Ask(S0(0), s) ? J(s) : J(); }
-    else if (op == L"confirm") return testMode || MessageBoxW(wnd, S0(0).c_str(), L"Tandem", MB_OKCANCEL | MB_ICONQUESTION) == IDOK;
+    else if (op == L"confirm") { if (testMode) return true; Modal hold; return MessageBoxW(hold.own, S0(0).c_str(), L"Tandem", MB_OKCANCEL | MB_ICONQUESTION) == IDOK; }
     else if (op == L"act") Do(S0(0));
     else if (op == L"buttons") { J r = J::Array(); for (auto& b : buttons) r.push(b.label); return r; }
     else if (op == L"datadir") return dataDir;
@@ -306,6 +306,9 @@ J Host(const wstring& op, const J& a) {
     else if (op == L"startup") {
         if (a.at(0).t == J::Bool) if (HRESULT e = SetStartup(a.at(0).b(), AdminOn()); FAILED(e)) Toast(L"Couldn't change how Tandem starts with Windows: " + WinError(e));
         return J(Startup());
+    } else if (op == L"folders") {
+        if (a.at(0).t == J::Bool) if (HRESULT e = SetOpensFolders(a.at(0).b()); FAILED(e)) Toast(L"Couldn't change what opens folders: " + WinError(e));
+        return J(OpensFolders());
     } else if (op == L"admin") { if (a.at(0).t == J::Bool) SetAdmin(a.at(0).b()); return J(AdminOn()); }
     else if (op == L"stop") StopJobs(S0(0));
     else if (op == L"find" || op == L"hash" || op == L"image" || op == L"join" || op == L"split" || op == L"getprop") {
@@ -466,11 +469,20 @@ J Host(const wstring& op, const J& a) {
     }
     else if (testMode && op == L"test.console") {  // ("type", text), ("key", code), ("stop"), ("height", pixels), ("drag", to this height, by the status bar's edge), ("all"), ("copied"); then what is there
         wstring k = S0(0);
-        if (k == L"type") for (wchar_t c : S0(1)) SendMessageW(con, WM_CHAR, c, 0);
-        if (k == L"key") SendMessageW(con, WM_KEYDOWN, a.at(1).i(), 0);
+        if (k == L"type") for (wchar_t c : S0(1)) SendMessageW(ConWnd(), WM_CHAR, c, 0);
+        if (k == L"key") SendMessageW(ConWnd(), WM_KEYDOWN, a.at(1).i(), 0);
         if (k == L"stop") StopRun(shown);
         if (k == L"close" && shown) CloseRun(shown);
         if (k == L"finished") CloseFinished();
+        // ("undock"), ("dock", title), ("x", title) closes its window, ("size", title, width, height)
+        if (k == L"undock" && shown) Undock({ nullptr, shown });
+        for (auto& r : vector<std::shared_ptr<Run>>(runs)) if (r->cv.frame && r->title == S0(1)) {
+            if (k == L"dock") Redock({ nullptr, r });
+            if (k == L"x") SendMessageW(r->cv.frame, WM_CLOSE, 0, 0);
+            if (k == L"size") SetWindowPos(r->cv.frame, nullptr, 0, 0, a.at(2).i(), a.at(3).i(), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (k == L"send") for (wchar_t c : S0(2)) SendMessageW(r->cv.h, WM_CHAR, c, 0);
+            if (k == L"snapout") return SnapWindow(r->cv.frame, S0(2));
+        }
         if (k == L"height") { dockH = a.at(1).i(); Layout(); }
         if (k == L"drag") {
             RECT c;
@@ -480,10 +492,10 @@ J Host(const wstring& op, const J& a) {
             for (int i = 1; i <= 20; i++) SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(400, from + (to - from) * i / 20));
             SendMessageW(wnd, WM_LBUTTONUP, 0, MAKELPARAM(400, to));
         }
-        if (k == L"all") { ConAll(); return shown && shown->term ? shown->term->text(ConFrom(), ConTo()) : L""; }
+        if (k == L"all") { if (!shown) return L""; ConAll(*shown); return shown->term->text(ConFrom(*shown), ConTo(*shown)); }
         J v, rs = J::Array();
-        for (auto& r : runs) { J x; rs.push(x.set(L"title", r->title).set(L"done", J(r->done)).set(L"code", (double)r->code).set(L"how", (int)r->how).set(L"command", r->command)); }
-        return v.set(L"open", J(dockOn && !front)).set(L"shut", J(dockShut)).set(L"height", dockH).set(L"runs", rs).set(L"title", shown ? shown->title : L"").set(L"live", J(ConLive())).set(L"text", shown && shown->term ? shown->term->all() : L"").set(L"cols", shown && shown->term ? shown->term->cols : 0).set(L"rows", shown && shown->term ? shown->term->rows : 0).set(L"styles", shown && shown->term ? (int)shown->term->styles.size() : 0);
+        for (auto& r : runs) { J x; rs.push(x.set(L"title", r->title).set(L"done", J(r->done)).set(L"code", (double)r->code).set(L"how", (int)r->how).set(L"command", r->command).set(L"out", J(r->cv.frame != nullptr)).set(L"cols", r->term ? r->term->cols : 0).set(L"rows", r->term ? r->term->rows : 0).set(L"text", r->term && r->cv.frame ? r->term->all() : L"").set(L"caption", WinText(r->cv.frame))); }
+        return v.set(L"open", J(dockOn && !front)).set(L"shut", J(dockShut)).set(L"height", dockH).set(L"runs", rs).set(L"title", shown ? shown->title : L"").set(L"live", J(shown && ConLive(*shown))).set(L"text", shown && shown->term ? shown->term->all() : L"").set(L"cols", shown && shown->term ? shown->term->cols : 0).set(L"rows", shown && shown->term ? shown->term->rows : 0).set(L"styles", shown && shown->term ? (int)shown->term->styles.size() : 0);
     }
     else if (testMode && op == L"test.quit") Quit();
     else if (testMode && op == L"test.tray") {  // ("close") as the window's button does, ("show") as clicking the icon does, ("max"), ("task") has Windows check the task without adding it, ("explorer") whether Explorer can be asked to open things; then how the window is
@@ -568,12 +580,27 @@ J Host(const wstring& op, const J& a) {
     else if (testMode && op == L"test.cell") { if (js && front) js->Call(front->cell, J::Array().push(a.at(0)).push(J())); }
     else if (testMode && op == L"test.panelvalue") { if (front) for (auto& c : front->rw.c) if (c.key == S0(0)) return CellValue(c); }
     else if (testMode && op == L"test.press") { if (js && front) js->Call(front->press, J::Array().push(a.at(0).i()).push(PanelValues(*front))); }
-    else if (testMode && op == L"test.tools") {  // ("show" or "close", title), ("esc"); then what the bottom panel holds
-        for (size_t i = 0; i < tools.size(); i++) if (tools[i]->title == S0(1)) { int id = tools[i]->id; if (S0(0) == L"show") ShowDock(tools[i].get()); if (S0(0) == L"close") CloseTool(id); break; }
+    else if (testMode && op == L"test.tools") {  // ("show", "close", "undock", "dock", "drag", "carry", "x", "move" or "snap", title), ("esc"); then what the bottom panel holds
+        for (size_t i = 0; i < tools.size(); i++) if (tools[i]->title == S0(1)) { int id = tools[i]->id; if (S0(0) == L"show") ShowDock(tools[i].get()); if (S0(0) == L"close") CloseTool(id); if (S0(0) == L"undock") Undock({ tools[i].get() }); else if (S0(0) == L"dock") Redock({ tools[i].get() }); else if (S0(0) == L"x") SendMessageW(tools[i]->frame, WM_CLOSE, 0, 0); else if (S0(0) == L"move") SetWindowPos(tools[i]->frame, nullptr, a.at(2).i(), a.at(3).i(), a.at(4).i(), a.at(5).i(), SWP_NOZORDER | SWP_NOACTIVATE); else if (S0(0) == L"snap") return SnapWindow(tools[i]->frame, S0(2)); else if (S0(0) == L"carry") {  // drags its window by the title to a point of the main window and, with a last true, lets go there
+            HWND f = tools[i]->frame;
+            RECT q;
+            GetWindowRect(f, &q);
+            testMouse = { a.at(2).i(), a.at(3).i() };
+            ClientToScreen(wnd, &testMouse);
+            SendMessageW(f, WM_ENTERSIZEMOVE, 0, 0);
+            OffsetRect(&q, testMouse.x - q.left - 60, testMouse.y - q.top - 10);
+            SetWindowPos(f, nullptr, q.left, q.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SendMessageW(f, WM_MOVING, 0, (LPARAM)&q);
+            bool lit = IsWindowVisible(veil);
+            SendMessageW(f, WM_EXITSIZEMOVE, 0, 0);
+            return J(lit);
+        } else if (S0(0) == L"drag") {
+            for (auto& z : vector<Zone>(zones)) if (z.pull && z.tip == tools[i]->status) { int x = (z.r.left + z.r.right) / 2, y = (z.r.top + z.r.bottom) / 2; SendMessageW(wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y)); SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y - 5)); SendMessageW(wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y - 200)); break; }
+        } break; }
         if (S0(0) == L"esc" && front) CloseTool(front->id);
-        J r, ts = J::Array();
-        for (auto& t : tools) ts.push(t->title);
-        return r.set(L"tabs", ts).set(L"front", front ? front->title : L"").set(L"up", J(DockUp())).set(L"shut", J(dockShut)).set(L"tall", dockOn ? MulDiv([] { RECT c; GetClientRect(wnd, &c); return (int)c.bottom; }() - dockBar.top, 96, dpi) : 0);
+        J r, ts = J::Array(), out = J::Array();
+        for (auto& t : tools) if (!t->frame) ts.push(t->title); else { J o; RECT q; GetWindowRect(t->frame, &q); out.push(o.set(L"title", t->title).set(L"at", J::Array().push((int)q.left).push((int)q.top).push((int)q.right - (int)q.left).push((int)q.bottom - (int)q.top)).set(L"shown", J(IsWindowVisible(t->frame) != 0)).set(L"inside", J(GetParent(t->h) == t->frame))); }
+        return r.set(L"tabs", ts).set(L"out", out).set(L"front", front ? front->title : L"").set(L"up", J(DockUp())).set(L"shut", J(dockShut)).set(L"tall", dockOn ? MulDiv([] { RECT c; GetClientRect(wnd, &c); return (int)c.bottom; }() - dockBar.top, 96, dpi) : 0);
     }
     else if (testMode && op == L"test.mouse") {  // press, move and release on the main window or, with a third point flag, the list
         HWND h = a.at(4).b() ? A().list : wnd;

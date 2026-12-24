@@ -445,6 +445,8 @@ void ApplySettings() {
     if (flushMenus) flushMenus();
     DarkFrame(wnd);
     for (HWND h : { P[0].list, P[1].list, tree, con, tipWnd }) Themed(h);
+    for (auto& r : runs) if (r->cv.h) Themed(r->cv.h);
+    for (HWND f : frames) DarkFrame(f);
     for (auto& t : tools) ThemePanel(*t);
     TreeView_SetBkColor(tree, C::bg);
     TreeView_SetTextColor(tree, C::text);
@@ -452,6 +454,7 @@ void ApplySettings() {
     Layout();
     CustomRedraw();
     RedrawWindow(wnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
+    for (HWND f : frames) RedrawWindow(f, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
 }
 void Do(const wstring& c) {
     Pane& p = A();
@@ -475,7 +478,7 @@ void Do(const wstring& c) {
     else if (c == L"edit-details") EditDetails();
     else if (c == L"palette") OpenPalette();
     else if (c.rfind(L"rate", 0) == 0 && c.size() == 5) RateSelection(c[4] - L'0');
-    else if (c == L"output") { if (ConsoleUp()) HideDock(); else { ShowDock(nullptr); ConFit(); } }
+    else if (c == L"output") { if (ConsoleUp()) HideDock(); else { ShowDock(nullptr); if (shown) ConFit(*shown); } }
     else if (c == L"bottom") { if (DockUp()) HideDock(); else { ShowDock(front); FocusTool(); } }
     else if (c == L"shell") OpenShell();
     else if (c == L"refresh") { g_cells.clear(); for (auto& q : P) { q.disk.at = 0; q.facts.path = L"?"; } Refresh(); InfoSync(true); }

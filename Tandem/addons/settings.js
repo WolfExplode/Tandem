@@ -1,7 +1,7 @@
 // The look of the app. Changes show straight away.
 const S = app.settings, ACCENTS = { 'Teal': '#4DB8A8', 'Blue': '#5B9DF0', 'Purple': '#A98BE8', 'Pink': '#E07FB0', 'Orange': '#E8995A', 'Green': '#7DBB6A', 'Gray': '#9AA4B2' };
 const THEMES = { 'Dark': 'dark', 'Black': 'black', 'Light': 'light' }, name = (o, v) => Object.keys(o).filter(k => o[k] === v)[0];
-app.command({ title: 'Settings', key: 'Ctrl+,', run: () => { let startup = app.startup(); app.panel({
+app.command({ title: 'Settings', key: 'Ctrl+,', run: () => { let startup = app.startup(), folders = app.opensFolders(); app.panel({
   title: 'Settings', height: 280,
   fields: [
     { key: 'theme', label: 'Theme', type: 'choice', options: Object.keys(THEMES), value: name(THEMES, S.get('theme', 'dark')) },
@@ -19,6 +19,7 @@ app.command({ title: 'Settings', key: 'Ctrl+,', run: () => { let startup = app.s
     { key: 'editor', label: 'Editor for addons', value: S.get('editor', ''), hint: 'Found by itself, or a program: code.exe' },
     { key: 'closeToTray', label: 'Keep running in the tray when closed', type: 'check', value: S.get('closeToTray', true) },
     { key: 'startup', label: 'Start with Windows, in the tray', type: 'check', value: startup },
+    { key: 'folders', label: 'Open folders from other programs', type: 'check', value: folders },
     { key: 'admin', label: 'Run as administrator', type: 'check', value: app.admin() }
   ],
   change: (v, p) => {
@@ -27,8 +28,9 @@ app.command({ title: 'Settings', key: 'Ctrl+,', run: () => { let startup = app.s
     if (v.editor.trim() !== S.get('editor', '')) S.set('editor', v.editor.trim());
     if (/^#[0-9a-f]{6}$/i.test(c)) want.accent = c;
     Object.keys(want).forEach(k => { if (S.get(k, null) !== want[k]) S.set(k, want[k]); });
-    // Windows can refuse these two, and then the tick goes away again.
+    // Windows can refuse these, and then the tick goes away again.
     if (v.startup !== startup) { startup = app.startup(v.startup); if (startup !== v.startup) p.set('startup', startup); }
+    if (v.folders !== folders) { folders = app.opensFolders(v.folders); if (folders !== v.folders) p.set('folders', folders); }
     if (v.admin !== app.admin()) { const now = app.admin(v.admin); if (now !== v.admin) p.set('admin', now); }
   }
 }); } });

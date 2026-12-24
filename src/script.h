@@ -173,6 +173,7 @@ inline const wchar_t* kPrelude = LR"JS(
       formatSize: function (n) { return native('fmtsize', n); },
       folderSize: function (p) { return later('foldersize', p); },
       startup: function (on) { return native('startup', on); },
+      opensFolders: function (on) { return native('folders', on); },
       admin: function (on) { return native('admin', on); },
       disk: function (p) { return native('disk', p); },
       everything: function (q, o) { o = o || {}; return later('everything', q, o.max || 5000, (o.matchCase ? 1 : 0) | (o.wholeWords ? 2 : 0) | (o.matchPath ? 4 : 0) | (o.matchAccents ? 16 : 0)); },

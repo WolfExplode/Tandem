@@ -91,7 +91,7 @@ struct Step { wstring label; Pairs moves; vector<wstring> made; vector<Edit> edi
 struct Detail { wstring label; int cb; };
 // A part of the details pane that an addon fills, asked for only while it is open.
 struct Section { wstring title; int when, rows; bool search; bool shown = false, loading = false; int token = 0; vector<vector<wstring>> have; wstring error, filter; };
-struct Zone { RECT r; wstring tip; std::function<void(bool)> click; std::function<void(POINT)> menu; std::function<void()> middle; bool hold = false; wstring drop; };  // drop: the folder that files let go here end up in
+struct Zone { RECT r; wstring tip; std::function<void(bool)> click; std::function<void(POINT)> menu; std::function<void()> middle; bool hold = false; wstring drop; std::function<void(POINT)> pull; };  // drop: the folder that files let go here end up in. pull: what dragging it away does, given where the mouse is on the screen
 
 namespace C {
 COLORREF bg = RGB(22, 24, 28), bar = RGB(30, 33, 38), line = RGB(52, 57, 65), text = RGB(228, 231, 235), dim = RGB(146, 153, 163),
@@ -1381,9 +1381,9 @@ void DarkFrame(HWND h) { BOOL on = !light; DwmSetWindowAttribute(h, 20, &on, siz
 bool Ask(const wstring& title, wstring& text) {
     AskState s;
     RECT o;
-    GetWindowRect(wnd, &o);
+    GetWindowRect(Owner(), &o);
     int w = S(420), hh = S(130);
-    HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME, L"TandemAsk", title.c_str(), WS_POPUP | WS_CAPTION | WS_SYSMENU, (o.left + o.right - w) / 2, o.top + S(140), w, hh, wnd, nullptr, hInst, nullptr);
+    HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME, L"TandemAsk", title.c_str(), WS_POPUP | WS_CAPTION | WS_SYSMENU, (o.left + o.right - w) / 2, o.top + S(140), w, hh, Owner(), nullptr, hInst, nullptr);
     DarkFrame(h);
     SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)&s);
     RECT c;
@@ -1392,13 +1392,14 @@ bool Ask(const wstring& title, wstring& text) {
     HWND ok = CreateWindowExW(0, L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, c.right - S(184), c.bottom - S(38), S(82), S(26), h, (HMENU)IDOK, hInst, nullptr);
     HWND no = CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP, c.right - S(94), c.bottom - S(38), S(82), S(26), h, (HMENU)IDCANCEL, hInst, nullptr);
     for (HWND x : { s.e, ok, no }) { SendMessageW(x, WM_SETFONT, (WPARAM)fUi, 0); Themed(x); }
-    EnableWindow(wnd, FALSE);
+    Modal hold;
+    EnableWindow(hold.own, FALSE);
     ShowWindow(h, SW_SHOW);
     SetFocus(s.e);
     SendMessageW(s.e, EM_SETSEL, 0, -1);
     MSG m;
     while (!s.done && GetMessageW(&m, nullptr, 0, 0)) if (!IsDialogMessageW(h, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
-    EnableWindow(wnd, TRUE);
+    EnableWindow(hold.own, TRUE);  // before the question goes, or another program could come to the front
     DestroyWindow(h);
     text = s.text;
     return s.ok;
@@ -1418,6 +1419,7 @@ vector<wstring> AddonNames();
 #include "quiet.h"
 #include "edit.h"
 #include "dock.h"
+#include "undock.h"
 #include "info.h"
 #include "history.h"
 #include "bin.h"
@@ -1449,10 +1451,11 @@ bool HandleKey(const MSG& m) {
     if (m.message != WM_KEYDOWN && m.message != WM_SYSKEYDOWN) return false;
     if (m.hwnd != wnd && !IsChild(wnd, m.hwnd)) return false;
     int k = (int)m.wParam | (GetKeyState(VK_CONTROL) < 0 ? K_CTRL : 0) | (GetKeyState(VK_SHIFT) < 0 ? K_SHIFT : 0) | (GetKeyState(VK_MENU) < 0 ? K_ALT : 0);
-    if (k == (K_CTRL | VK_OEM_3)) { Do(L"output"); if (ConsoleUp()) SetFocus(con); return true; }
-    if (m.hwnd == con && ConLive()) return false;  // the program gets every other key
+    if (k == (K_CTRL | VK_OEM_3)) { Do(L"output"); if (ConsoleUp()) SetFocus(ConWnd()); return true; }
+    auto run = RunAt(m.hwnd);
+    if (run && ConLive(*run)) return false;  // the program gets every other key
     if (k == (K_CTRL | 'J') && std::none_of(commands.begin(), commands.end(), [&](auto& c) { return c.key == k; })) { Do(L"bottom"); return true; }
-    bool typing = m.hwnd == edit || m.hwnd == con || m.hwnd == tree || InTool(m.hwnd) || IsChild(I.h, m.hwnd);
+    bool typing = m.hwnd == edit || m.hwnd == con || run || m.hwnd == tree || ToolOf(m.hwnd) || IsChild(I.h, m.hwnd);
     if (m.hwnd == edit && edMode == Ed::Rename && m.wParam == VK_F2) return false;
     if (m.hwnd == tree && (m.wParam == VK_F2 || m.wParam == VK_DELETE)) return false;  // never act on files the keyboard isn't pointing at
     if (typing && !(k & K_ALT) && !(m.wParam >= VK_F1 && m.wParam <= VK_F12)) return false;
@@ -1520,6 +1523,7 @@ void TreeSync() {
 
 #include "context.h"
 
+bool SnapWindow(HWND h, const wstring& file);
 #include "host.h"
 // ---------- saving and restoring ----------
 void SaveSoon() { if (!testMode) SetTimer(wnd, 9, 15000, nullptr); }  // a crash or power cut then costs little
@@ -1533,7 +1537,7 @@ void SaveSession() {
     r.push((int)wp.rcNormalPosition.left).push((int)wp.rcNormalPosition.top).push((int)wp.rcNormalPosition.right).push((int)wp.rcNormalPosition.bottom);
     J ww = J::Object();
     for (auto& x : widths) ww.set(x.first.c_str(), x.second);
-    j.set(L"widths", ww).set(L"panes", ps).set(L"active", act).set(L"dual", J(dual)).set(L"tree", J(showTree)).set(L"details", J(showDetail)).set(L"sideWidth", detailW).set(L"bottomHeight", dockH).set(L"bottom", DockState()).set(L"settings", setJ).set(L"used", [] { J u = J::Object(); for (auto& x : usedValues) u.set(x.first.c_str(), ToJ(x.second)); return u; }()).set(L"hidden", J(hidden)).set(L"split", split).set(L"window", r).set(L"max", J(openMax || wp.showCmd == SW_SHOWMAXIMIZED)).set(L"addonsOff", offJ).set(L"views", viewsJ);
+    j.set(L"widths", ww).set(L"panes", ps).set(L"active", act).set(L"dual", J(dual)).set(L"tree", J(showTree)).set(L"details", J(showDetail)).set(L"sideWidth", detailW).set(L"bottomHeight", dockH).set(L"bottom", DockState()).set(L"floats", floatsJ).set(L"settings", setJ).set(L"used", [] { J u = J::Object(); for (auto& x : usedValues) u.set(x.first.c_str(), ToJ(x.second)); return u; }()).set(L"hidden", J(hidden)).set(L"split", split).set(L"window", r).set(L"max", J(openMax || wp.showCmd == SW_SHOWMAXIMIZED)).set(L"addonsOff", offJ).set(L"views", viewsJ);
     WriteAll(Join(dataDir, L"session.json"), U8(Dump(j, true)));
 }
 bool SavePng(HBITMAP b, const wstring& file) {
@@ -1541,6 +1545,23 @@ bool SavePng(HBITMAP b, const wstring& file) {
     WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
     return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&f))) && SUCCEEDED(f->CreateBitmapFromHBITMAP(b, nullptr, WICBitmapIgnoreAlpha, &bm)) && SUCCEEDED(f->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(file.c_str(), GENERIC_WRITE)) &&
         SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &en)) && SUCCEEDED(en->Initialize(st.Get(), WICBitmapEncoderNoCache)) && SUCCEEDED(en->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) && SUCCEEDED(fr->SetPixelFormat(&pf)) && SUCCEEDED(fr->WriteSource(bm.Get(), nullptr)) && SUCCEEDED(fr->Commit()) && SUCCEEDED(en->Commit());
+}
+// The same for a window on its own.
+bool SnapWindow(HWND h, const wstring& file) {
+    RECT r;
+    GetClientRect(h, &r);
+    HDC s = GetDC(nullptr), m = CreateCompatibleDC(s);
+    HBITMAP b = CreateCompatibleBitmap(s, r.right, r.bottom);
+    auto o = SelectObject(m, b);
+    RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    DwmFlush();
+    PrintWindow(h, m, PW_CLIENTONLY | 2);
+    SelectObject(m, o);
+    bool ok = SavePng(b, file);
+    DeleteObject(b);
+    DeleteDC(m);
+    ReleaseDC(nullptr, s);
+    return ok;
 }
 // Draws the window to a file without it being on screen. Used by the tests.
 bool Snapshot(const wstring& file) {
@@ -1554,7 +1575,7 @@ bool Snapshot(const wstring& file) {
     for (int i = 0; i < 2; i++) if (dual || i == act) child(P[i].list, [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintList(P[i], d, c); });
     auto print = [](HDC d, HWND h) { SendMessageW(h, WM_PRINT, (WPARAM)d, PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND); };
     if (showTree) child(tree, print);
-    if (ConsoleUp()) child(con, [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintConsole(d, c); });
+    if (ConsoleUp()) child(ConWnd(), [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintConsole(d, c, shown.get()); });
     if (DockUp() && front) child(front->h, print);
     if (showDetail) child(I.h, [&](HDC d, HWND h) { RECT c; GetClientRect(h, &c); PaintInfo(d, c); if (!I.key.empty()) { DrainUI(); RECT e; GetWindowRect(I.edit, &e); MapWindowPoints(nullptr, h, (POINT*)&e, 2); SetViewportOrgEx(d, e.left, e.top, nullptr); print(d, I.edit); SetViewportOrgEx(d, 0, 0, nullptr); } });
     if (pal.h) { RECT c; GetClientRect(pal.h, &c); HDC d = CreateCompatibleDC(s); HBITMAP x = CreateCompatibleBitmap(s, c.right, c.bottom); auto oo = SelectObject(d, x); PaintPal(d, c); SetViewportOrgEx(d, S(38), S(13), nullptr); print(d, pal.edit); SetViewportOrgEx(d, 0, 0, nullptr); BitBlt(m, (r.right - c.right) / 2, S(60), c.right, c.bottom, d, 0, 0, SRCCOPY); SelectObject(d, oo); DeleteObject(x); DeleteDC(d); }
@@ -1588,6 +1609,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     static int dockGrab = 0;    // how far above the panel the dragged edge is
     static int crumbDrag = -1;  // the pane whose folder is being dragged out of its path box
     static POINT downAt{};
+    static std::function<void(POINT)> pull;  // what dragging the pressed tab off the bottom panel does
     POINT q{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
     auto zoneAt = [&](POINT p) { for (int i = (int)zones.size() - 1; i >= 0; i--) if (PtInRect(&zones[i].r, p)) return i; return -1; };
     static bool menuNew = false;
@@ -1636,7 +1658,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CAPTURECHANGED: if (TD.on || BD.on) { TD = {}; BD = {}; TidyGroups(); InvalidateRect(h, nullptr, FALSE); } return 0;
     case WM_SIZE: if (w != SIZE_MINIMIZED) { EndEdit(false); Layout(); } return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = { S(640), S(360) }; return 0;
-    case WM_DPICHANGED: { dpi = HIWORD(w); MakeFonts(); auto* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, Width(*r), Height(*r), SWP_NOZORDER); Layout(); return 0; }
+    case WM_DPICHANGED: { dpi = HIWORD(w); MakeFonts(); auto* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, Width(*r), Height(*r), SWP_NOZORDER); Layout(); for (HWND f : frames) PlaceFrame(f); return 0; }
     case WM_SETFOCUS: SetFocus(A().list); return 0;
     case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE) PostUI([] { Fire(L"focus"); }); break;
     case WM_SETCURSOR: { POINT c; GetCursorPos(&c); ScreenToClient(h, &c); if ((HWND)w == h && ((dual && PtInRect(&splitR, c)) || (showDetail && PtInRect(&sideR, c)))) { SetCursor(LoadCursor(nullptr, IDC_SIZEWE)); return TRUE; } if ((HWND)w == h && DockEdge(c) >= 0) { SetCursor(LoadCursor(nullptr, IDC_SIZENS)); return TRUE; } break; }
@@ -1650,6 +1672,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (BarDown(q)) { holdZone = -1; SetCapture(h); return 0; }
         int z = zoneAt(q);
         holdZone = z; holdFired = false;
+        pull = z >= 0 ? zones[z].pull : nullptr;
         SendMessageW(tipWnd, TTM_POP, 0, 0);
         SetCapture(h);
         if (z >= 0 && zones[z].hold) SetTimer(h, 6, 450, nullptr);
@@ -1658,6 +1681,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONUP: {
         KillTimer(h, 6);
         crumbDrag = -1;
+        pull = nullptr;
         bool ctrl = w & MK_CONTROL, moved = !dragSplit && (StripUp(ctrl) | BarUp(ctrl));  // before letting go of the mouse, which cancels a drag
         if (GetCapture() == h) ReleaseCapture();
         if (dragSplit) { dragSplit = 0; return 0; }
@@ -1679,6 +1703,15 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSEMOVE: {
         if ((w & MK_LBUTTON) && StripMove(q, w & MK_CONTROL)) { KillTimer(h, 6); return 0; }
         if ((w & MK_LBUTTON) && BarMove(q, w & MK_CONTROL) && BD.on) { KillTimer(h, 6); SetCursor(LoadCursor(nullptr, BD.aim.bar < 0 && !customizing ? IDC_NO : IDC_ARROW)); return 0; }
+        if (pull && (w & MK_LBUTTON)) if (RECT r; GetClientRect(h, &r) && (q.y < dockBar.top - S(16) || q.y > dockBar.bottom + S(16) || q.x < 0 || q.x > r.right)) {
+            auto f = std::exchange(pull, nullptr);
+            holdZone = -1;
+            KillTimer(h, 6);
+            ReleaseCapture();
+            ClientToScreen(h, &q);
+            f(q);
+            return 0;
+        }
         if (crumbDrag >= 0 && (w & MK_LBUTTON) && abs(q.x - downAt.x) + abs(q.y - downAt.y) > S(8)) {
             wstring path = P[crumbDrag].t().path;
             crumbDrag = holdZone = -1;
@@ -1877,6 +1910,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     SendMessageW(tipWnd, TTM_SETMAXTIPWIDTH, 0, S(420));
     SetWindowTheme(tipWnd, L"DarkMode_Explorer", nullptr);
     MakeDock();
+    MakeFrames(LoadIconW(inst, MAKEINTRESOURCEW(1)), nullptr);
+    if (s[L"floats"].t == J::Obj) floatsJ = s[L"floats"];
     MakeInfo();
     g_extraProp = ExtraProp;
     MakeFonts();
@@ -1908,16 +1943,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
         wstring err;
         if (!ReadAll(testFile, code) || !js || !js->Eval(L"(function (app) {" + W(code) + L"\n})(__make('test'));", L"test", err)) { WriteAll(Join(dataDir, L"addon-log.txt"), "test failed to load: " + U8(err)); return 2; }
     } else {
-        StartTray(); if (keepArgs.empty()) RefreshStartup(AdminOn());
+        StartTray(); if (keepArgs.empty()) { RefreshStartup(AdminOn()); RefreshFolders(); }
         if (minimized) openMax = s[L"max"].b();
         else {
             ShowWindow(wnd, s[L"max"].b() ? SW_SHOWMAXIMIZED : show);
-            if (after) SetForegroundWindow(wnd);
+            ShowFrames();
+            if (after || !frames.empty()) SetForegroundWindow(wnd);
             SetFocus(A().list);
         }
     }
     SetTimer(wnd, 8, 2000, nullptr);
     MSG m;
-    while (GetMessageW(&m, nullptr, 0, 0)) { if (HandleKey(m) || (InTool(m.hwnd) && IsDialogMessageW(front->h, &m))) continue; TranslateMessage(&m); DispatchMessageW(&m); }
+    while (GetMessageW(&m, nullptr, 0, 0)) { if (HandleKey(m)) continue; if (auto* t = ToolOf(m.hwnd); t && IsDialogMessageW(t->h, &m)) continue; TranslateMessage(&m); DispatchMessageW(&m); }
     Leave();
 }

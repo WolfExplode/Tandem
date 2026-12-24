@@ -8,13 +8,16 @@ const finish = () => { const bad = lines.filter(l => l.startsWith('FAIL')).lengt
     await app.sleep(1500);
     ok('it starts again with the same tabs', tabs() === '\\A,\\B,\\Look' && app.pane.tabs[1].current, tabs());
     const d = app.test('tools');
-    ok('the tools are open again, with the same one in view', d.tabs.join() === 'Find files,Create several folders,Git' && d.front === 'Create several folders' && d.up, d);
+    ok('the tools are open again, with the same one in view', d.tabs.join() === 'Find files,Create several folders' && d.front === 'Create several folders' && d.up, d);
+    ok('one with a window of its own has it back', d.out.length === 1 && d.out[0].title === 'Git' && !d.out[0].shown && d.out[0].at.join() === '70,80,900,500', d.out);
+    app.test('tray', 'show'); ok('and shows it along with the main window', app.test('tools').out[0].shown, app.test('tools').out);
     ok('and as tall', d.tall === app.store.get('tall', 0), [d.tall, app.store.get('tall', 0)]);
     ok('the new copy has nothing to update to', !ready(), app.test('where').update);
     return finish();
   }
   app.test('show', 1500, 900); app.pane.tabs = ['A', 'B', 'Look'].map((n, i) => ({ path: F + '\\' + n, current: i === 1 }));
   ['Find files', 'Create several folders', 'Git'].forEach(t => app.test('command', t)); app.panel({ title: 'Halfway', fields: [{ key: 'a' }] });
+  app.test('tools', 'undock', 'Git'); app.test('tools', 'move', 'Git', 70, 80, 900, 500);
   app.store.set('tall', app.test('tools', 'show', 'Create several folders').tall);
   await app.sleep(5000); ok('no Update button without a new version', !ready(), app.test('where').update);
   await app.run(['cmd', '/c', 'ren', exe, 'Tandem.old.exe'], { show: 'hidden' }); await app.sleep(2500); ok('nor while the program is missing', !ready());

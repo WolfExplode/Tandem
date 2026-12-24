@@ -153,6 +153,43 @@ void RefreshStartup(bool admin) {
     }).detach();
 }
 
+// ---------- opening folders for Windows ----------
+// Makes Tandem what opens folders and drives from the desktop, Explorer and other programs, and what Win+E starts. Only for this user.
+// Pages such as the Control Panel stay with Explorer, and so does showing a file in its folder.
+bool testFolders = false;
+constexpr const wchar_t *DIR_VERBS[] = { L"Software\\Classes\\Directory\\shell", L"Software\\Classes\\Drive\\shell" },
+    *WIN_E = L"Software\\Classes\\CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\\shell\\opennewwindow";
+wstring UserReg(const wstring& key, const wchar_t* name = nullptr) {
+    wchar_t b[4096];
+    DWORD n = sizeof b;
+    return RegGetValueW(HKEY_CURRENT_USER, key.c_str(), name, RRF_RT_REG_SZ, nullptr, b, &n) ? L"" : b;
+}
+LSTATUS SetUserReg(const wstring& key, const wchar_t* name, const wstring& v) { return RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2); }
+wstring FolderCommand() { return L"\"" + exePath + L"\" \"%1\\.\""; }  // the dot keeps the \ of "C:\" from escaping the quote
+bool OurCommand(const wstring& key) { return Lower(UserReg(key + L"\\command")).find(L"\\tandem.exe\"") != wstring::npos; }
+bool OpensFolders() {
+    if (testMode) return testFolders;
+    for (auto k : DIR_VERBS) if (!SameText(UserReg(k), L"open") || !OurCommand(wstring(k) + L"\\open")) return false;
+    return true;
+}
+HRESULT SetOpensFolders(bool on) {
+    if (testMode) { testFolders = on; return S_OK; }
+    LSTATUS bad = 0;
+    auto did = [&](LSTATUS e) { if (e && e != ERROR_FILE_NOT_FOUND && !bad) bad = e; };
+    for (wstring k : DIR_VERBS) {
+        wstring open = k + L"\\open";
+        if (on) { did(SetUserReg(open + L"\\command", nullptr, FolderCommand())); did(SetUserReg(k, nullptr, L"open")); }
+        else if (OurCommand(open)) { did(RegDeleteTreeW(HKEY_CURRENT_USER, open.c_str())); if (SameText(UserReg(k), L"open")) did(RegDeleteKeyValueW(HKEY_CURRENT_USER, k.c_str(), nullptr)); }
+    }
+    // Windows has a handler of its own for Win+E, which an empty DelegateExecute turns off.
+    if (on) { wstring c = wstring(WIN_E) + L"\\command"; did(SetUserReg(c, nullptr, L"\"" + exePath + L"\"")); did(SetUserReg(c, L"DelegateExecute", L"")); }
+    else if (OurCommand(WIN_E)) did(RegDeleteTreeW(HKEY_CURRENT_USER, WIN_E));
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    return HRESULT_FROM_WIN32(bad);
+}
+// Follows the program when it was moved.
+void RefreshFolders() { if (OpensFolders() && !SameText(UserReg(wstring(DIR_VERBS[0]) + L"\\open\\command"), FolderCommand())) SetOpensFolders(true); }
+
 // ---------- tray icon ----------
 NOTIFYICONDATAW TrayData(UINT flags) {
     NOTIFYICONDATAW d{ sizeof d, wnd, 1, flags, WM_TRAY };
@@ -177,6 +214,7 @@ void StartTray() {
 void ShowMain() {
     if (!IsWindowVisible(wnd)) ShowWindow(wnd, openMax ? SW_SHOWMAXIMIZED : SW_SHOW);
     openMax = false;
+    ShowFrames();
     if (IsIconic(wnd)) ShowWindow(wnd, SW_RESTORE);
     SetForegroundWindow(wnd);
 }

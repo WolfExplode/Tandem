@@ -263,6 +263,15 @@ inline wstring RenamePath(const wstring& from, const wstring& to) {
 // Terminal: in the console, as if in a window of its own. App: a program with its own window; what it prints is shown, and it outlives Tandem.
 // Hidden: only an addon sees the output. Window: a real console window. Detached: on its own.
 enum class How { Terminal, App, Hidden, Window, Detached };
+// How something in the bottom panel is shown: its own window, and the one around that once it has been taken off the panel.
+struct DockTab { HWND h = nullptr, frame = nullptr, kept = nullptr; };  // kept: what had the keyboard in there
+struct ConView : DockTab {
+    bool follow = true;           // stay at the end as lines arrive
+    int64_t top = 0;              // first line on show, when not following
+    TermPos a, b;                 // the selection, from where the mouse went down to where it is
+    bool drag = false, leaving = false;  // leaving: its window was closed, and it goes once it has ended
+    wchar_t high = 0;
+};
 struct Run {
     int id = 0;
     How how = How::Terminal;
@@ -277,6 +286,7 @@ struct Run {
     std::function<bool(const wstring&)> listen;  // gets the text as it comes, until it returns true
     size_t line = 0;        // start of the last line in log
     std::unique_ptr<Term> term;
+    ConView cv;
     bool done = false, stopped = false, quiet = false;  // quiet: the console opens once there is something to read
     DWORD code = 0;
     ULONGLONG t0 = GetTickCount64(), t1 = 0;

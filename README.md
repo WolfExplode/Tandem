@@ -7,7 +7,7 @@ A small, script-friendly two-pane file explorer for Windows. The core browses fi
 - **History** of the folders you opened, by day and searchable (Ctrl+Shift+H).
 - **Recycle Bin** as a page in a pane: see where each file was, and restore it.
 - **Flat view** of everything inside a folder, filling in as it reads (Ctrl+B).
-- **Bottom panel** (Ctrl+J) that tools such as Find files share with the console, each in a tab. Drag its top edge, or the status bar's, to resize it, down to collapse it to a bar, and up to open it again.
+- **Bottom panel** (Ctrl+J) that tools such as Find files share with the console, each in a tab. Drag its top edge, or the status bar's, to resize it, down to collapse it to a bar, and up to open it again. Drag a tab off it, or right-click the tab, to give a tool or a program a window of its own; drop that window on the bottom panel, or press its button, to put it back. Tools open where you last had them.
 - **Console** in the bottom panel (Ctrl+`): scripts and command-line programs you start run in it instead of opening windows. You can type into them. Turn it off in Settings.
 - **Git** (Ctrl+Shift+G): changed files get a colored name, and the status bar shows the branch. The tab has commits (whole files or single lines), branches, stashes, conflicts, history you can rearrange, and GitHub pull requests. In a folder that holds repositories, at any depth, it lists them all with their branch, changes and commits to push or pull. Double-click one to work on it there, or fetch and pull them together. It uses the [git](https://git-scm.com/) you have, and [gh](https://cli.github.com/) for the GitHub parts. Turn it off under Tools > Addons.
 - **Quick Look** with Space, if [QuickLook](https://github.com/QL-Win/QuickLook) is running. The preview follows the selection; Space or Esc closes it. Ctrl+Space selects without previewing.
@@ -21,6 +21,8 @@ Settings (Ctrl+,) also has **Start with Windows** and **Run as administrator**, 
 - Files and programs you open run without administrator rights, as long as Explorer is running. The console, addons, and the other entries Windows adds to the right-click menu keep them.
 - Windows blocks dragging files in from programs without those rights, such as Explorer or a browser. Copy and paste works.
 - Mapped network drives may be missing. Use the `\\server\share` path instead.
+
+**Open folders from other programs** makes Tandem your file explorer: folders and drives opened from the desktop, the Start menu or other programs open here in a new tab, and so does Win+E. Explorer keeps the desktop, the taskbar, pages such as the Control Panel, and "Show in folder" in other programs. Turn it off before deleting Tandem.
 
 Ctrl+K finds any command, tab or folder by name.
 

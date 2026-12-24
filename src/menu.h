@@ -20,10 +20,11 @@ void ListLabels(HMENU m, const wstring& before, UINT& found) {
         if (t == testWant && !off) found = mi.wID;
     }
 }
+HWND Owner();
 // Shows a menu and returns the number of the chosen entry.
 int Track(HMENU m, POINT at, UINT flags = 0) {
     if (testMode && testAsk) { UINT found = 0; testAsk = false; testLabels = J::Array(); ListLabels(m, L"", found); return (int)found; }
-    return TrackPopupMenu(m, TPM_NOANIMATION | TPM_RETURNCMD | flags, at.x, at.y, 0, wnd, nullptr);
+    return TrackPopupMenu(m, TPM_NOANIMATION | TPM_RETURNCMD | flags, at.x, at.y, 0, Owner(), nullptr);
 }
 // Menus that list folders let each one be right-clicked in turn. This says which entry is which folder.
 const std::map<UINT, wstring>* menuPlaces = nullptr;

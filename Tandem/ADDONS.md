@@ -50,7 +50,7 @@ app.panel({
 ```
 
 - Field `type`: `'text'` (the default), `'number'` (`null` when empty), `'check'`, `'choice'` (with `options`), `'folder'`, `'area'` or `'button'` (a quiet one that calls `cell` with its `key`; `set` gives it its text)
-- Each panel is a tab in the bottom panel, beside the other tools and the console, and several can be open at once. Opening one with the same title again starts it afresh in the same tab. A panel out of view keeps working: its methods still apply
+- Each panel is a tab in the bottom panel, beside the other tools and the console, and several can be open at once. Opening one with the same title again starts it afresh in the same tab. A panel out of view keeps working: its methods still apply. The user can move a panel to a window of its own; nothing changes for the addon
 - A panel still open when Tandem closes is opened again at the next start, by running the addon's command with the same title as the panel. What was typed in it isn't kept. Give the two different titles if the panel shouldn't come back
 - `height` asks for more room than usual, in pixels. The user can drag it smaller
 - Closing a panel stops the searches, conversions and other long tasks its addon started, as `app.stop()` does. `close: () => …` runs when it is closed
@@ -166,7 +166,7 @@ For a tool that deserves a window of its own, see [apps/README.md](apps/README.m
 - Undo covers renames, copies, moves, deletes, links and new folders. For files made by `convertImage`, `splitFile`, `joinFiles` or a program, call `made('Convert 3 files', paths)`
 - Asking: `ask(title, default)`, `confirm(text)`, `toast(text)`, `choose(['One', 'Two'])` (a menu; gives the position, or -1). An entry can be `{label, on, dot, off}` for a tick, a dot or grayed out, `''` is a line, and `{at: 'search'}` as the second argument opens it under the search box
 - Look: `settings.get(name, default)`, `settings.set(name, value)` for `theme`, `accent`, `checkboxes`, `gridLines`, `friendlyDates`, `autoThumbs`, `editsChangeDate`, `blankUp`, `console` (double-clicked and toolbar programs run in the console), `shell` (the first shell in the menus, `'powershell.exe -NoLogo'`), `hideEntries` (entries of Windows and other programs to leave out of the right-click menu, by name: `['Open with Visual Studio']`), `editor` (what Edit opens: a program, or a command such as `'vim.exe +{line} {file}'`; empty finds one), `history`, `closeToTray`, `lockBars`, `typing` (`'filter'` or `'find'`), `aliases` (short folder names) and `bars` (see below)
-- `startup()` and `admin()` tell whether Tandem starts with Windows and runs as administrator. `startup(true)` and `admin(true)` change it and return how it is now. Turning administrator on makes Windows ask, then restarts Tandem
+- `startup()` and `admin()` tell whether Tandem starts with Windows and runs as administrator. `startup(true)` and `admin(true)` change it and return how it is now. Turning administrator on makes Windows ask, then restarts Tandem. `opensFolders()` works the same way, for whether Tandem opens the folders of other programs
 - `watch(folders, fn)` calls `fn(folder)` soon after something changes anywhere inside them. Each call replaces the list; `[]` stops it. `showing` is false while Tandem is in the tray or minimized
 - `act(name)` runs one of Tandem's own commands, such as `act('dual')`. Their names are in `src/acts.h`
 - `pipe(name, text)` sends text to a program listening on a named pipe, and returns false if none is. `{user}` in the name becomes your Windows user ID (SID)

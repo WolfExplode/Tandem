@@ -158,7 +158,7 @@ void ForgetEverything() {
 }
 void DockEntries(Menu& k) {
     ShellEntries(k, L"", L"");
-    k.add(L"Close finished programs", [] { CloseFinished(); }, std::any_of(runs.begin(), runs.end(), [](auto& r) { return r->done && r->term; }));
+    k.add(L"Close finished programs", [] { CloseFinished(); }, AnyFinished());
 }
 // What a button on a toolbar offers besides the entries every button has.
 void ButtonEntries(Menu& k, const J& it) {
@@ -306,7 +306,7 @@ void DockMenu(POINT q) {
     Menu k;
     DockEntries(k);
     k.sep();
-    k.add(L"Close all tools", [] { vector<int> ids; for (auto& t : tools) ids.push_back(t->id); for (int i : ids) CloseTool(i); }, !tools.empty());
+    k.add(L"Close all tools", [] { vector<int> ids; for (auto& t : tools) if (!t->frame) ids.push_back(t->id); for (int i : ids) CloseTool(i); }, std::any_of(tools.begin(), tools.end(), [](auto& t) { return !t->frame; }));
     k.add(L"Usual height", [] { dockShut = false; dockH = 240; if (front) front->fit = true; Layout(); SaveSoon(); }, dockShut || dockH != 240);
     k.add(L"Hide the bottom panel\tCtrl+J", [] { HideDock(); });
     k.show(q);
@@ -315,10 +315,13 @@ void ToolMenu(int id, POINT q) {
     auto t = ToolById(id);
     if (!t) { DockMenu(q); return; }
     Menu k;
-    if (t != front || !DockUp()) k.add(L"Show", [id] { if (auto t = ToolById(id)) { ShowDock(t); FocusTool(); } });
+    if (!Seen(*t)) k.add(L"Show", [id] { if (auto t = ToolById(id)) { ShowDock(t); FocusTool(); } });
     if (!t->status.empty()) k.add(L"Copy the message", [s = t->status] { CopyText(s, L"Copied"); });
+    if (t->frame) k.add(L"Move to the bottom panel", [id] { if (auto t = ToolById(id)) Redock({ t }); });
+    else k.add(L"Move to its own window", [id] { if (auto t = ToolById(id)) Undock({ t }); });
     k.add(L"Close", [id] { CloseTool(id); });
-    k.add(L"Close the other tools", [id] { vector<int> ids; for (auto& t : tools) if (t->id != id) ids.push_back(t->id); for (int i : ids) CloseTool(i); }, tools.size() > 1);
+    k.add(L"Close the other tools", [id] { vector<int> ids; for (auto& t : tools) if (t->id != id && !t->frame) ids.push_back(t->id); for (int i : ids) CloseTool(i); }, std::any_of(tools.begin(), tools.end(), [id](auto& t) { return t->id != id && !t->frame; }));
+    if (t->frame) { k.show(q); return; }
     k.sep();
     k.add(L"Hide the bottom panel\tCtrl+J", [] { HideDock(); });
     k.show(q);
