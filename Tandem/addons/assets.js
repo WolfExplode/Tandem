@@ -245,6 +245,7 @@ function mapsOf(files) {
   return r;
 }
 app.share('maps', mapsOf);
+app.share('skies', () => skiesIn());
 // The sets of textures among the pictures of one folder, and single pictures as sets of one: [{ name, files, maps, lone }]
 app.share('texture sets', (dir, files) => groupFolder(dir, files, app.store.get('pins', {})).filter(a => a.kind === 'Materials' || (a.kind === 'Images' && !a.frames)).map(a => {
   if (a.kind === 'Materials') return { name: a.name, files: a.files, maps: mapsOf(a.files) };
@@ -374,6 +375,18 @@ async function readIndex() {
     for (const d in dirs) { const l = dirs[d]; for (let i = 0; i < l.length; i += 3) files.push({ path: d + '\\' + l[i], name: l[i], size: l[i + 1], modified: l[i + 2] }); }
     parts[f.path.toLowerCase()] = { files, sign: signOf(files), all: await gather(files) };
   }
+}
+// The HDRIs of the library, also while it is closed: [{ name, path, files }]
+async function skiesIn() {
+  let l = [].concat(...folders().map(f => (parts[f.path.toLowerCase()] || { all: [] }).all));  // hidden or not
+  if (!P) {
+    let o = {};
+    const files = [];
+    try { if (app.exists(INDEX)) o = JSON.parse(app.readText(INDEX)).folders || {}; } catch (e) { return []; }
+    folders().forEach(f => { const dirs = o[f.path] || {}; for (const d in dirs) for (let i = 0; i < dirs[d].length; i += 3) if (/\.(hdr|exr)$/i.test(dirs[d][i])) files.push({ path: d + '\\' + dirs[d][i], name: dirs[d][i], size: dirs[d][i + 1], modified: dirs[d][i + 2] }); });
+    l = await gather(files);
+  }
+  return l.filter(a => a.kind === 'HDRIs').map(a => ({ name: a.name, path: a.files[0].path, files: a.files.map(f => f.path) }));
 }
 async function fill() {
   if (reading) return;  // asked for twice when Tandem starts: by the tab and by the panel

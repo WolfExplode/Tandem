@@ -105,7 +105,7 @@ A view with `live: true` shows the pictures of a program, such as `view3d.exe` i
 
 - `panel.live(key, ['program.exe', ...], env)` starts it. The last argument it gets is the name of a shared memory of 3840 × 2160 × 4 bytes
 - It writes a picture there, a row after another, as 0xAARRGGBB, and then the line `frame W H` to its output. It waits for the line `next` before it writes another. The parts of a line have tabs between them
-- It hears `size W H`, `background R G B`, `drag BUTTON DX DY` (0 to turn, 1 to move), `wheel N` and `reset`
+- It hears `size W H`, `background R G B`, `drag BUTTON DX DY` (0 to turn, 1 to move, 2 with Shift for the light), `wheel N`, `reset` for a double-click and `reset light` for one with Shift
 - `panel.say(key, 'word', ...)` sends it a line of your own. Its other lines come to `view` as `'heard'`, with the line in `more`. `'ended'` tells that it stopped, and `'key'` that a letter or digit was pressed
 - A panel with `peek: true` opens in a window over Tandem and leaves the keyboard in the list. Space and Esc close it, and the arrows move in the list. Once the user puts it in a dock it opens there. `.peeking` tells which
 

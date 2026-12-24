@@ -1,15 +1,17 @@
 // Draws a 3D model for Tandem with F3D's library (https://f3d.app). A program of its own, so that a broken model can't take Tandem with it.
 // It has no window: pictures go into memory shared with Tandem, whose name it is started with. Lines of text, with tabs between the parts:
-//   in    size W H | drag BUTTON DX DY | wheel N | next (the picture was taken) | reset | set NAME VALUE | background R G B
+//   in    size W H | drag BUTTON DX DY | wheel N | next (the picture was taken) | reset [light] | set NAME VALUE | background R G B
 //         read PATH                                 opens a model, and answers with its materials
 //         map MATERIAL ROLE PATH CHANNEL INVERT     a texture for one of them; roles are those of kRoles
-//         show, ball or sheet                       draws the model, or the maps of material 0 on a ball or side by side
+//         show, ball, sheet or light                draws the model, the maps of material 0 on a ball or side by side, or two plain balls
+//         set hdri PATH                             what lights it; without a path a studio. sky 1 shows it behind the model, turn N turns it
 //         save PATH W H                             writes one picture
-//   out   material N NAME [ROLE PATH]... | ready | info TEXT | frame W H | failed TEXT | saved PATH
+//   out   material N NAME [ROLE PATH]... | ready | info TEXT | frame W H | turn DEGREES | failed TEXT | saved PATH
 // FBX and OBJ are read by ufbx and handed on as glTF, with the maps packed the way PBR wants them. F3D reads the others itself.
 #include <f3d/camera.h>
 #include <f3d/engine.h>
 #include <f3d/image.h>
+#include <f3d/interactor.h>
 #include <f3d/log.h>
 #include <f3d/options.h>
 #include <f3d/scene.h>
@@ -40,6 +42,7 @@ using std::string, std::vector, std::wstring;
 namespace fs = std::filesystem;
 template <class T> using Com = Microsoft::WRL::ComPtr<T>;
 constexpr int MAX_W = 3840, MAX_H = 2160;
+#include "sky.h"
 
 wstring W(const string& s) { int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0); wstring r(n, 0); MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), r.data(), n); return r; }
 void Say(const string& s) { static std::mutex m; std::lock_guard l(m); string t = s + "\n"; DWORD n; WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), t.data(), (DWORD)t.size(), &n, nullptr); }
@@ -381,12 +384,13 @@ vector<Part> Build(const Model& m, size_t& triangles) {
     }
     return parts;
 }
-Part Ball() {
+Part Ball(float at = 0, float size = 1, int material = 0) {
     Part a;
     constexpr int N = 96, M = 192;
+    a.material = material;
     for (int i = 0; i <= N; i++) for (int j = 0; j <= M; j++) {
         float s = 3.14159265f * i / N, t = 6.2831853f * j / M, x = std::sin(s) * std::sin(t), y = std::cos(s), z = std::sin(s) * std::cos(t);
-        a.v.push_back({ { x, y, z }, { x, y, z }, { 2.f * j / M + .5f, 1.f * i / N } });
+        a.v.push_back({ { x * size + at, y * size, z * size }, { x, y, z }, { 2.f * j / M + .5f, 1.f * i / N } });
     }
     for (uint32_t i = 0; i < N; i++) for (uint32_t j = 0; j < M; j++) { uint32_t p = i * (M + 1) + j, q = p + M + 1; for (uint32_t k : { p, q, p + 1, p + 1, q, q + 1 }) a.i.push_back(k); }
     return a;
@@ -432,11 +436,16 @@ int wmain(int argc, wchar_t** argv) {
         f3d::log::setVerboseLevel(f3d::log::VerboseLevel::QUIET);
         f3d::engine::autoloadPlugins();
         for (auto p : { "assimp", "alembic", "draco", "occt", "usd", "vdb" }) try { f3d::engine::loadPlugin(p); } catch (const std::exception&) {}
+        TidySkies();
+        _wputenv_s(L"LOCALAPPDATA", Skies().c_str());  // where F3D keeps what it works out for each HDRI
         f3d::engine e = f3d::engine::create(true);
         auto& o = e.getOptions();
         auto& cam = e.getWindow().getCamera();
         o.render.effect.antialiasing.enable = o.render.hdri.ambient = o.render.effect.translucency_support = true;
-        o.render.light.intensity = 2;
+        o.render.light.intensity = 0;  // all light is from the HDRI, or turning it would show little
+        o.render.background.blur.enable = true;
+        o.render.background.blur.coc = 8;
+        o.render.hdri.file = Studio();
         o.ui.loader_progress = false;
         e.getWindow().setSize(800, 600);
         temp = fs::temp_directory_path() / (L"tandem-view-" + std::to_wstring(GetCurrentProcessId()) + L".glb");
@@ -468,6 +477,19 @@ int wmain(int argc, wchar_t** argv) {
             for (int i = 0; i < 3; i++) { f[i] += x[i] * cx + y[i] * cy; p[i] = f[i] - z[i] * away; }
             cam.setFocalPoint(f).setPosition(p);
         };
+        double turn = 0, turned = 0;  // the lighting around the model in degrees: as wanted, and as F3D has it
+        fs::path moves = temp;
+        moves.replace_extension(".log");
+        // F3D turns its HDRI only for the mouse, so this plays it a recording of one: Shift and the right button, where 200 degrees are the width of the view.
+        auto light = [&] {
+            int wide = std::max(1, e.getWindow().getWidth()), n = (int)std::lround(std::remainder(turn - turned, 360.) * wide / 200);
+            if (!n) return;
+            { std::ofstream f(moves); f << "# StreamVersion 1.1\nRightButtonPressEvent 0 0 1 0 0 0\nMouseMoveEvent " << n << " 0 1 0 0 0\nRightButtonReleaseEvent " << n << " 0 1 0 0 0\n"; }
+            e.getInteractor().playInteraction(moves, 1);
+            std::error_code c;
+            fs::remove(moves, c);
+            turned += n * 200. / wide;
+        };
         auto show = [&](const string& what, bool keep) {
             kind = what;
             loaded = false;
@@ -480,7 +502,12 @@ int wmain(int argc, wchar_t** argv) {
             if (what != "show" || (model && model->scene)) {
                 vector<Part> parts;
                 vector<Material> mats = model ? model->mats : vector<Material>(1);
-                if (what == "ball") parts.push_back(Ball()); else if (what == "sheet") { Pic p; for (auto& x : mats[0].maps) if (!p) p = Load(x.path, 64); parts.push_back(Sheet(3, p ? (float)p.h / p.w : 1)); } else parts = Build(*model, triangles);
+                if (what == "light") {  // one shows what is around it, the other what light it gives
+                    mats.assign(2, Material());
+                    mats[0].rough = .04f; mats[0].metal = 1; mats[1].rough = .9f;
+                    for (float& c : mats[0].color) c = .95f;
+                    parts.push_back(Ball(-1.08f)); parts.push_back(Ball(1.08f, 1, 1));
+                } else if (what == "ball") parts.push_back(Ball()); else if (what == "sheet") { Pic p; for (auto& x : mats[0].maps) if (!p) p = Load(x.path, 64); parts.push_back(Sheet(3, p ? (float)p.h / p.w : 1)); } else parts = Build(*model, triangles);
                 size_t all = 0, n = 0;
                 for (auto& a : parts) all += a.v.size();
                 for (auto& a : parts) for (auto& v : a.v) if (n++ % (all / 20000 + 1) == 0) spots.push_back({ v.p[0], v.p[1], v.p[2] });
@@ -509,6 +536,7 @@ int wmain(int argc, wchar_t** argv) {
                 fit();
             }
             if (made && what == "show") Say("info\t" + Number(triangles) + (triangles == 1 ? " triangle" : " triangles") + "\t" + std::to_string(model->mats.size()) + "\t" + std::to_string(maps));
+            turned = 0;
             loaded = drawn = dirty = true;
         };
         for (;;) {
@@ -519,19 +547,20 @@ int wmain(int argc, wchar_t** argv) {
                 if (ended) break;
                 now.swap(lines);
             }
-            double dx[2]{}, dy[2]{}, wheel = 0;
+            double dx[3]{}, dy[3]{}, wheel = 0;
             for (size_t k = 0; k < now.size(); k++) {
                 auto a = Split(now[k]);
                 auto num = [&](size_t i) { return i < a.size() ? atof(a[i].c_str()) : 0; };
                 const string& c = a[0];
                 try {
                     if (c == "size") { e.getWindow().setSize(std::clamp((int)num(1), 16, MAX_W), std::clamp((int)num(2), 16, MAX_H)); if (loaded && !moved) fit(); dirty = drawn; }
-                    else if (c == "drag") { int b = num(1) ? 1 : 0; dx[b] += num(2); dy[b] += num(3); }
+                    else if (c == "drag") { int b = std::clamp((int)num(1), 0, 2); dx[b] += num(2); dy[b] += num(3); }
                     else if (c == "wheel") wheel += num(1);
                     else if (c == "next") taken = true;
                     else if (c == "background") { o.render.background.color = f3d::color_t(num(1) / 255, num(2) / 255, num(3) / 255); dirty = drawn; }
+                    else if (c == "reset" && a.size() > 1) { turn = 0; Say("turn\t0"); dirty = drawn; }
                     else if (c == "reset" && loaded) { moved = false; fit(); dirty = true; }
-                    else if (c == "set" && a.size() > 2) { if (a[1] == "edges") { o.render.show_edges = num(2) != 0; dirty = drawn; } if (a[1] == "textures") { textures = num(2) != 0; if (loaded) show(kind, true); } }
+                    else if (c == "set" && a.size() > 2) { if (a[1] == "hdri") { o.render.hdri.file = a[2].empty() ? Studio() : Leveled(W(a[2])); dirty = drawn; } if (a[1] == "sky") { o.render.background.skybox = num(2) != 0; dirty = drawn; } if (a[1] == "turn") { turn = num(2); dirty = drawn; } if (a[1] == "edges") { o.render.show_edges = num(2) != 0; dirty = drawn; } if (a[1] == "textures") { textures = num(2) != 0; if (loaded) show(kind, true); } }
                     else if (c == "read" && a.size() > 1) {
                         if (std::any_of(now.begin() + k + 1, now.end(), [](auto& s) { return !s.rfind("read\t", 0); })) continue;  // another one is wanted already
                         model = nullptr;
@@ -547,8 +576,8 @@ int wmain(int argc, wchar_t** argv) {
                         Say("ready\t" + Clean(a[1]));
                     } else if (c == "map" && a.size() > 5 && model && (size_t)num(1) < model->mats.size()) {
                         for (int r = 0; r < ROLES; r++) if (a[2] == kRoles[r]) model->mats[(size_t)num(1)].maps[r] = { a[3], nullptr, 0, std::clamp((int)num(4), 0, 2), num(5) != 0 };
-                    } else if (c == "show" || c == "ball" || c == "sheet") show(c, false);
-                    else if (c == "save" && a.size() > 3) { auto& w = e.getWindow(); int ow = w.getWidth(), oh = w.getHeight(); w.setSize((int)num(2), (int)num(3)); w.renderToImage(true).save(fs::path(W(a[1]))); w.setSize(ow, oh); Say("saved\t" + a[1]); }
+                    } else if (c == "show" || c == "ball" || c == "sheet" || c == "light") show(c, false);
+                    else if (c == "save" && a.size() > 3) { auto& w = e.getWindow(); int ow = w.getWidth(), oh = w.getHeight(); w.setSize((int)num(2), (int)num(3)); light(); w.renderToImage(true).save(fs::path(W(a[1]))); w.setSize(ow, oh); Say("saved\t" + a[1]); }
                 } catch (const std::exception& x) { loaded = drawn = false; Say("failed\t" + Clean(x.what())); }
             }
             if (!loaded) continue;
@@ -569,7 +598,9 @@ int wmain(int argc, wchar_t** argv) {
                 if (wheel) cam.dolly(std::pow(1.15, wheel));
                 dirty = moved = true;
             }
+            if (dx[2]) { turn = std::remainder(turn - dx[2] / std::max(1, e.getWindow().getHeight()) * 200, 360.); Say("turn\t" + std::to_string(turn)); dirty = true; }  // highlights go with the mouse
             if (!dirty || !taken || !shared) continue;
+            light();
             f3d::image im = e.getWindow().renderToImage();
             int w = im.getWidth(), h = im.getHeight(), n = im.getChannelCount();
             auto* s = (const uint8_t*)im.getContent();

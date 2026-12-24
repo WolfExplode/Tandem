@@ -43,6 +43,18 @@ while ($true) { $s.WaitForConnection(); $m = $r.ReadLine(); $s.Disconnect(); if 
       app.test('key', SPACE); await looks(green); app.test('tools', 'dock', '3D view'); await until(() => !out().length); const v = await looks(green); ok('it can go in a dock', green(v.middle) && !out().length, v);
       app.test('key', SPACE); await app.sleep(200); app.test('key', SPACE); await looks(green); ok('and opens there from then on', !out().length && green(seen().middle), out()); app.test('grab', OUT + '\\view3d.png'); app.test('key', SPACE);
     });
+    await step('light', async () => {
+      const blue = (m) => m[2] > m[0] + 40 && m[2] > m[1] + 40, field = (k) => app.test('field', k) || {}, still = async () => { let was; do { was = seen().sum; await app.sleep(300); } while (seen().sum !== was); return was; };
+      app.pane.select(['plain.obj']); app.test('key', SPACE); await looks(gray); let was = await still();
+      app.test('view', 'model', 'light', 150, 0); ok('Shift and dragging turns the light', await until(() => seen().sum !== was), was); let now = await still();
+      app.test('key', SPACE); await until(() => !out().length); app.test('key', SPACE); await looks(gray); ok('which stays turned', await until(() => seen().sum === now), [was, now, seen().sum]);
+      app.test('view', 'model', 'level'); ok('double-click with Shift turns it back', await until(() => seen().sum === was), [was, now, seen().sum]);
+      app.test('cell', 'light'); await until(() => (app.test('view', 'lights').rows || []).length); ok('the list starts with the studio', app.test('view', 'lights').rows[0].text === 'Studio', app.test('view', 'lights')); app.test('cell', 'light'); app.test('key', SPACE);
+      app.pane.go(R + '\\skies'); await until(() => app.pane.items.length === 2); app.pane.select(['Red_1k.hdr']); app.test('key', SPACE); await until(() => seen().w && red(seen().middle), 5000); ok('an HDRI shows with what it does to two balls', red(seen().middle), seen());
+      app.test('grab', OUT + '\\view3d-hdri.png'); app.test('cell', 'use'); ok('and can be the light', field('use').on, field('use')); app.test('key', SPACE);
+      app.pane.go(R); await until(() => app.pane.items.length > 5); app.pane.select(['plain.obj']); app.test('key', SPACE); let v = await looks(red); ok('from then on, for models too', red(v.middle), v);
+      app.test('cell', 'light'); await until(() => (app.test('view', 'lights').rows || []).length > 1); await app.sleep(300); app.test('grab', OUT + '\\view3d-lights.png'); app.test('view', 'lights', 'pick', ['studio']); v = await looks(gray); ok('the list goes back to the studio', gray(v.middle), v); app.test('key', SPACE);
+    });
     await step('materials', async () => {
       app.test('command', 'Show this folder as assets'); let i = -1; await until(() => (i = app.pane.items.map(x => x.label).indexOf('Crate')) >= 0);
       app.pane.select([app.pane.items[i].path]); await until(() => app.pane.focused && app.pane.focused.files); app.test('key', SPACE); let v = await looks(green); ok('a material on a ball', green(v.middle), v);

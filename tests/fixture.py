@@ -102,6 +102,9 @@ box = 'mtllib %s.mtl\n' + ''.join(f'v {x} {y} {z}\n' for x in (-1, 1) for y in (
 for n, m, more in ('crate', 'M_Crate', ''), ('barrel', 'other', 'map_Kd C:/gone/barrel wood.png\n'), ('plain', 'nothing', ''):
     put(f'View/{n}.obj', (box % (n, m)).encode()); put(f'View/{n}.mtl', f'newmtl {m}\nKd 0.8 0.8 0.8\n{more}'.encode())
 put('View/textures/Crate_BaseColor.png', tone(30, 170, 50)); put('View/textures/Crate_Roughness.png', tone(200, 200, 200)); put('View/textures/Crate_Normal_DirectX.png', tone(128, 128, 255)); put('View/textures/barrel wood.png', tone(190, 40, 30)); put('View/zz.txt', b'text')
+# Skies of one color with a brighter side, as plain pixels: red, green, blue and an exponent
+def sky(c, w=64, h=32): return f'#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {h} +X {w}\n'.encode() + b''.join(bytes((*c, 130 if w // 4 < x < w // 2 else 127)) for y in range(h) for x in range(w))
+put('View/skies/Red_1k.hdr', sky((220, 20, 20))); put('View/skies/Blue_1k.hdr', sky((20, 20, 220)))
 # Three kinds of patterns, each in a few colors, to be told apart by their look
 from PIL import ImageDraw
 def drawn(kind, c, n):

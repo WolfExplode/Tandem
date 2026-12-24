@@ -685,8 +685,9 @@ J Host(const wstring& op, const J& a) {
     else if (testMode && op == L"test.view") {  // (key) reads a view; (key, "pick" or "tick" or "open" or "menu" or "more", rows, on) acts on it as the mouse would
         PanelView* v = front ? ViewByKey(*front, S0(0)) : nullptr;
         if (!v) return J();
-        if (v->isLive) {  // (key) what the program drew; (key, "drag", x, y) and (key, "wheel", n) as the mouse, (key, "press", key code)
-            if (S0(1) == L"drag") { SendMessageW(v->h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(100, 100)); SendMessageW(v->h, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(100 + a.at(2).i(), 100 + a.at(3).i())); SendMessageW(v->h, WM_LBUTTONUP, 0, 0); }
+        if (v->isLive) {  // (key) what the program drew; (key, "drag" or with Shift "light", x, y), (key, "level") for a double-click with Shift and (key, "wheel", n) as the mouse, (key, "press", key code)
+            if (S0(1) == L"drag" || S0(1) == L"light") { SendMessageW(v->h, WM_LBUTTONDOWN, MK_LBUTTON | (S0(1) == L"light" ? MK_SHIFT : 0), MAKELPARAM(100, 100)); SendMessageW(v->h, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(100 + a.at(2).i(), 100 + a.at(3).i())); SendMessageW(v->h, WM_LBUTTONUP, 0, 0); }
+            if (S0(1) == L"level") SendMessageW(v->h, WM_LBUTTONDBLCLK, MK_LBUTTON | MK_SHIFT, 0);
             if (S0(1) == L"wheel") SendMessageW(v->h, WM_MOUSEWHEEL, MAKEWPARAM(0, a.at(2).i() * WHEEL_DELTA), 0);
             if (S0(1) == L"press") { SendMessageW(v->h, WM_KEYDOWN, a.at(2).i(), 0); return J(); }
             J r, m = J::Array();

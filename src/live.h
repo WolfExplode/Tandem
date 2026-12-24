@@ -95,8 +95,8 @@ LRESULT LiveProc(ToolPanel& tp, PanelView& v, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_SIZE: LiveSize(v); InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_GETDLGCODE: return DLGC_WANTARROWS | DLGC_WANTCHARS;
-    case WM_LBUTTONDOWN: return down(GetKeyState(VK_SHIFT) < 0 ? 1 : 0);
-    case WM_MBUTTONDOWN: case WM_RBUTTONDOWN: return down(1);
+    case WM_LBUTTONDOWN: return down(w & MK_SHIFT ? 2 : 0);
+    case WM_MBUTTONDOWN: case WM_RBUTTONDOWN: return down(w & MK_SHIFT ? 2 : 1);
     case WM_MOUSEMOVE:
         if (v.live && v.live->button >= 0 && GetCapture() == h && (q.x != v.live->last.x || q.y != v.live->last.y)) {
             LiveTell(v, L"drag\t" + std::to_wstring(v.live->button) + L"\t" + std::to_wstring(q.x - v.live->last.x) + L"\t" + std::to_wstring(q.y - v.live->last.y));
@@ -104,7 +104,7 @@ LRESULT LiveProc(ToolPanel& tp, PanelView& v, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_LBUTTONUP: case WM_MBUTTONUP: case WM_RBUTTONUP: case WM_CAPTURECHANGED: if (v.live) v.live->button = -1; if (GetCapture() == h && m != WM_CAPTURECHANGED) ReleaseCapture(); return 0;
-    case WM_LBUTTONDBLCLK: LiveTell(v, L"reset"); return 0;
+    case WM_LBUTTONDBLCLK: LiveTell(v, w & MK_SHIFT ? L"reset\tlight" : L"reset"); return 0;
     case WM_MOUSEWHEEL: LiveTell(v, L"wheel\t" + std::to_wstring(GET_WHEEL_DELTA_WPARAM(w) / (double)WHEEL_DELTA)); return 0;
     case WM_KEYDOWN:
         if (tp.peek && tp.frame) {

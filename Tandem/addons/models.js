@@ -44,11 +44,18 @@ const PICTURES = '*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.tga;*.bmp;*.webp;*.dds;*.psd
 const leaf = (p) => p.slice(p.replace(/\//g, '\\').lastIndexOf('\\') + 1), parent = (p) => p.slice(0, p.lastIndexOf('\\')), low = (p) => p.replace(/\//g, '\\').toLowerCase();
 const stemOf = (p) => leaf(p).replace(/\.[^.]+$/, ''), extOf = (p) => (/\.[^.\\]+$/.exec(p) || [''])[0].toLowerCase();
 let P = null, now = '', mats = [], turn = 0, how = 'ball', wires = false, plain = false;
+let sky = app.store.get('light', ''), behind = app.store.get('backdrop', false), angle = app.store.get('turn', 0), trial = '', skies = [], choosing = false;  // sky: the HDRI that lights it, or '' for the studio; trial: one that is only being looked at
 
+// Of the sizes one HDRI comes in, the smallest that is still sharp enough behind a model
+function skyIn(f) {
+  const size = (p) => +(/(?:^|[^a-z0-9])0*(\d{1,2})k(?![a-z0-9])/i.exec(stemOf(p)) || [0, 0])[1], l = (f.files && f.files.length ? f.files : [f.path]).filter(p => /\.(hdr|exr)$/i.test(p)).sort((a, b) => size(a) - size(b));
+  return l.filter(p => size(p) >= 2)[0] || l[l.length - 1] || f.path;
+}
 // What the view can show of a file or a tile: a model, or a material by its maps
 function subject(f) {
   if (!f || f.isDir) return null;
   if (TYPES.indexOf(extOf(f.path)) >= 0) return { path: f.path };
+  if (extOf(f.path) === '.hdr' || f.kind === 'HDRI') return { path: skyIn(f), light: true, name: f.label || stemOf(f.path) };
   const maps = f.files && f.files.length > 1 && app.shared('maps') ? app.shared('maps')(f.files.map(p => ({ path: p }))) : {};
   return maps.color || maps.normal ? { path: f.path, maps, name: f.label || stemOf(f.path) } : null;
 }
@@ -104,7 +111,8 @@ async function heard(line) {
     const m = { name: a[2] || '', maps: {}, names: [] };
     for (let i = 3; i + 1 < a.length; i += 2) if (a[i] === 'name') m.names.push(a[i + 1]); else m.maps[a[i]] = a[i + 1];
     mats[+a[1]] = m;
-  } else if (a[0] === 'ready' && a[1] && low(a[1]) === low(now)) {
+  } else if (a[0] === 'turn') angle = +a[1];
+  else if (a[0] === 'ready' && a[1] && low(a[1]) === low(now)) {
     if (mats.length) {
       let maps = [];
       try { maps = await dress(now); } catch (e) { app.log(now, String(e && e.stack || e)); }  // without them, then
@@ -119,7 +127,12 @@ function show(s) {
   turn++;
   now = s.path; mats = [];
   P.show(['ball', 'sheet'], !!s.maps);
-  P.show(['plain'], !s.maps);
+  P.show(['plain', 'wires'], !s.maps && !s.light);
+  P.show(['use'], !!s.light);
+  trial = s.light ? s.path : '';
+  relight();
+  looks();
+  if (s.light) { P.say('model', 'light'); say(''); return; }
   if (s.maps) {
     now = s.name;
     P.say('model', 'read', '');
@@ -129,8 +142,41 @@ function show(s) {
     say(Object.keys(names).filter(k => s.maps[k]).map(k => names[k]).join(', '));
   } else { say(''); P.say('model', 'read', now); }
 }
-const looks = () => { P.look('ball', { on: how === 'ball' }); P.look('sheet', { on: how === 'sheet' }); P.look('wires', { on: wires }); P.look('plain', { on: plain }); };
+// ---------- the light ----------
+let lit = null;
+function relight() {
+  const path = trial || (sky && app.exists(sky) ? sky : ''), shown = !!trial || behind;
+  if (lit && lit.path === path && lit.shown === shown) return;
+  P.say('model', 'set', 'sky', shown ? 1 : 0);
+  if (!lit || lit.path !== path) P.say('model', 'set', 'hdri', path);
+  lit = { path, shown };
+}
+function lightWith(path) {
+  app.store.set('light', sky = path);
+  if (!P) return;
+  relight(); looks();
+}
+// The list beside the model: the studio, the one in use, and every HDRI of the library
+function fillLights() {
+  const words = (P.values.find || '').toLowerCase().split(/\s+/).filter(w => w);
+  const all = [{ path: '', name: 'Studio' }].concat(sky ? { path: sky, name: stemOf(sky) } : [], skies.filter(s => low(s.path) !== low(sky)));
+  P.view('lights', { rows: all.filter(s => words.every(w => s.name.toLowerCase().indexOf(w) >= 0)).map(s => ({ id: s.path || 'studio', text: s.name })), pick: [sky || 'studio'] });
+}
+async function choose() {
+  choosing = !choosing;
+  P.show(['lights', 'find'], choosing);
+  if (!choosing) return;
+  fillLights();
+  const from = app.shared('skies');
+  if (from) skies = (await from()).map(a => ({ path: skyIn(a), name: a.name })).sort((a, b) => a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1);
+  if (P && choosing) fillLights();
+}
+
+const looks = () => { P.look('light', { on: choosing }); P.look('behind', { on: behind }); P.look('use', { on: !!trial && low(trial) === low(sky) }); P.look('ball', { on: how === 'ball' }); P.look('sheet', { on: how === 'sheet' }); P.look('wires', { on: wires }); P.look('plain', { on: plain }); };
 const press = {
+  light: choose,
+  behind: () => { app.store.set('backdrop', behind = !behind); relight(); },
+  use: () => lightWith(low(trial) === low(sky) ? '' : trial),
   ball: () => { how = 'ball'; P.say('model', 'ball'); },
   sheet: () => { how = 'sheet'; P.say('model', 'sheet'); },
   wires: () => { wires = !wires; P.say('model', 'set', 'edges', wires ? 1 : 0); },
@@ -141,13 +187,15 @@ function open(s) {
     wires = plain = false;
     P = app.panel({
       title: '3D view', icon: '\uE7B8', dock: 'right', peek: true, height: 560,
-      fields: [['ball', 'Ball'], ['sheet', 'Tiled'], ['plain', 'No textures'], ['wires', 'Wireframe']].map(x => ({ key: x[0], type: 'button', value: x[1], at: 'right', plain: true })),
-      views: [{ key: 'model', live: true, empty: 'Loading\u2026' }],
-      cell: (k) => { press[k](); looks(); },
-      view: (what, view, ids, more) => { if (what === 'heard') return heard(more); if (what === 'ended') { say('the view stopped; close it and open it again'); } },
-      close: () => { P = null; turn++; now = ''; }
+      fields: [['use', 'Use as light'], ['ball', 'Ball'], ['sheet', 'Tiled'], ['plain', 'No textures'], ['wires', 'Wires'], ['behind', 'Backdrop'], ['light', 'Light']].map(x => ({ key: x[0], type: 'button', value: x[1], at: 'right', plain: true })).concat({ key: 'find', at: 'over:lights', hint: 'Find an HDRI', hidden: true }),
+      views: [{ key: 'model', live: true, share: 2, empty: 'Loading\u2026' }, { key: 'lights', share: 1, many: false, hidden: true, empty: 'Nothing found' }],
+      change: () => { if (choosing) fillLights(); },
+      cell: (k) => { if (!press[k]) return; press[k](); looks(); },
+      view: (what, view, ids, more) => { if (view === 'lights') { if (what === 'pick' && ids.length) { trial = ''; lightWith(ids[0] === 'studio' ? '' : ids[0]); } return; } if (what === 'heard') return heard(more); if (what === 'ended') { say('the view stopped; close it and open it again'); } },
+      close: () => { P = null; turn++; now = ''; lit = null; choosing = false; app.store.set('turn', angle); }
     });
     P.live('model', [VIEWER], { PATH: exe.slice(0, exe.lastIndexOf('\\')) + ';' + app.env('PATH') });
+    P.say('model', 'set', 'turn', angle);
     looks();
   }
   show(s);
@@ -163,6 +211,7 @@ app.command({ title: 'View in 3D', key: 'Space', group: '3D', run: (e) => {
   open(s);
 } });
 app.command({ title: 'Close the 3D view', key: 'Esc', group: '3D', run: () => { if (!P || !P.seen) return false; P.close(); } });
+app.menu({ label: 'Light the 3D view with it', group: 'Asset', when: (items) => items.length === 1 && able() && (subject(app.pane.focused) || {}).light, run: () => lightWith(skyIn(app.pane.focused)) });
 app.menu({ label: 'View in 3D', group: 'Asset', when: (items) => items.length === 1 && able() && !!subject(app.pane.focused), run: () => open(subject(app.pane.focused)) });
 // The view follows the selection. Moving quickly through many models shows only the last.
 let due = 0;
