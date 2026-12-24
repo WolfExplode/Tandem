@@ -111,6 +111,13 @@ vector<Entry> ReadItems(const J& items, const J& names, vector<wstring>& groups)
             for (auto& x : f[L"files"].a) if (Entry k; file(x, k)) { size += k.size; set->files.push_back(std::move(k)); }
             if (set->files.empty()) continue;
             set->note = f[L"note"].str(); set->kind = f[L"kind"].str(); set->picture = f[L"picture"].str();
+            if (const J& b = f[L"ball"]; b.t == J::Obj) {  // which of the files are its maps
+                int i = 0;
+                for (auto k : { L"color", L"normal", L"rough", L"metal", L"dark" }) set->ball[i++] = b[k].i(-1);
+                i = 0;
+                for (auto k : { L"roughAt", L"metalAt", L"darkAt" }) set->ballAt[i++] = std::clamp(b[k].i(), 0, 2);
+                set->gloss = b[L"gloss"].b(); set->directX = b[L"directX"].b();
+            }
             e = set->files[0];
             e.size = size;
             e.label = f[L"label"].str(e.name);
@@ -159,6 +166,7 @@ J ListOp(const wstring& op, const J& a) {
 J Host(const wstring& op, const J& a) {
     auto S0 = [&](int i) { return a.at(i).str(); };
     ToolPanel* front = testMode ? FrontTool() : nullptr;
+    if (testMode) for (auto& t : tools) if (t->peek && t->frame) front = t.get();
     auto cbk = [](int id, J v, const wstring& err = L"") { if (js) js->Call(id, J::Array().push(v).push(err)); };
     if (op.rfind(L"list.", 0) == 0) return ListOp(op, a);
     if (op.rfind(L"pane.", 0) == 0) {
@@ -230,6 +238,8 @@ J Host(const wstring& op, const J& a) {
     else if (op == L"search.hint") { searchHint = S0(0); InvalidateRect(wnd, nullptr, FALSE); }
     else if (op == L"reg.status") statusCbs.push_back({ a.at(1).i(), a.at(2).i() });
     else if (op == L"status.now") { for (auto& c : statusCache) c.second.at = 0; InvalidateRect(wnd, nullptr, FALSE); }
+    else if (op == L"pictures.reg") { for (auto& x : a.at(0).list()) pictureMakers[Lower(x)] = a.at(1).i(); for (auto& p : P) InvalidateRect(p.list, nullptr, FALSE); }
+    else if (op == L"pictures.made") { pictureAsked.erase(S0(1)); DropThumbs({ S0(0) }); for (auto& p : P) InvalidateRect(p.list, nullptr, FALSE); InfoRedraw(); }
     else if (op == L"pickfolder") { wstring s = S0(0); if (testMode) return testAnswer; return PickFolder(s) ? J(s) : J(L""); }
     else if (op == L"watch") WatchFolders(S0(0), a.at(1).list(), a.at(2).i());
     else if (op == L"showing") return J(testMode || (IsWindowVisible(wnd) && !IsIconic(wnd)) || FramesUp());
@@ -675,6 +685,20 @@ J Host(const wstring& op, const J& a) {
     else if (testMode && op == L"test.view") {  // (key) reads a view; (key, "pick" or "tick" or "open" or "menu" or "more", rows, on) acts on it as the mouse would
         PanelView* v = front ? ViewByKey(*front, S0(0)) : nullptr;
         if (!v) return J();
+        if (v->isLive) {  // (key) what the program drew; (key, "drag", x, y) and (key, "wheel", n) as the mouse, (key, "press", key code)
+            if (S0(1) == L"drag") { SendMessageW(v->h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(100, 100)); SendMessageW(v->h, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(100 + a.at(2).i(), 100 + a.at(3).i())); SendMessageW(v->h, WM_LBUTTONUP, 0, 0); }
+            if (S0(1) == L"wheel") SendMessageW(v->h, WM_MOUSEWHEEL, MAKEWPARAM(0, a.at(2).i() * WHEEL_DELTA), 0);
+            if (S0(1) == L"press") { SendMessageW(v->h, WM_KEYDOWN, a.at(2).i(), 0); return J(); }
+            J r, m = J::Array();
+            if (!v->live || v->live->pic.empty()) return r.set(L"w", 0);
+            auto& l = *v->live;
+            uint32_t c = l.pic[(size_t)(l.h / 2) * l.w + l.w / 2], sum = 0;
+            for (auto x : l.pic) sum = sum * 31 + x;
+            m.push((int)(c >> 16 & 255)).push((int)(c >> 8 & 255)).push((int)(c & 255));
+            RECT q;
+            GetClientRect(v->h, &q);
+            return r.set(L"w", l.w).set(L"h", l.h).set(L"fits", J(q.right == l.w && q.bottom == l.h)).set(L"middle", m).set(L"sum", (double)sum);
+        }
         auto ids = a.at(2).list();
         auto mine = [&](const wstring& id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
         if (S0(1) == L"pick") { for (auto& x : v->r) x.sel = mine(x.id); TellView(*front, *v, L"pick", ids, ids.empty() ? J() : J(ids.back())); }
@@ -686,6 +710,23 @@ J Host(const wstring& op, const J& a) {
         return r.set(L"rows", rows).set(L"away", J(v->away)).set(L"empty", v->empty).set(L"pictures", (int)v->pics.size());
     }
     else if (testMode && op == L"test.field") { if (front) for (auto& f : front->f) if (f.key == S0(0)) { J r; return r.set(L"text", WinText(f.h)).set(L"away", J(f.away)).set(L"on", J(f.on)).set(L"off", J(!IsWindowEnabled(f.h))); } }
+    else if (testMode && op == L"test.thumb") {  // the picture of an item by its position, once it is there: its size, and the colors of its middle and its corner
+        Tab& t = A().t();
+        int v = a.at(0).i(), px = a.at(1).i(128);
+        if (v < 0 || v >= (int)t.vis.size()) return J();
+        Entry& e = t.items[t.vis[v]];
+        Thumb* th = ItemThumb(Full(t, e), e, px);
+        if (!th) return J();
+        vector<uint32_t> p((size_t)th->w * th->h);
+        BITMAPINFO bi{};
+        bi.bmiHeader = { sizeof(BITMAPINFOHEADER), th->w, -th->h, 1, 32, BI_RGB };
+        HDC dc = CreateCompatibleDC(nullptr);
+        GetDIBits(dc, th->bmp, 0, th->h, p.data(), &bi, DIB_RGB_COLORS);
+        DeleteDC(dc);
+        auto four = [&](uint32_t c) { return J::Array().push((int)(c >> 16 & 255)).push((int)(c >> 8 & 255)).push((int)(c & 255)).push((int)(c >> 24)); };
+        J r;
+        return r.set(L"w", th->w).set(L"h", th->h).set(L"middle", four(p[(size_t)(th->h / 2) * th->w + th->w / 2])).set(L"corner", four(p[0]));
+    }
     else if (testMode && op == L"test.marks") { J r = J::Object(); for (auto& s : markSets) for (auto& x : s.second) { J o; r.set(x.first.c_str(), o.set(L"color", ColorText(x.second.color)).set(L"icon", x.second.icon)); } return r; }
     else if (testMode && op == L"test.status") { J r = J::Array(); for (auto& c : vector<StatusCb>(statusCbs)) { J x = js->Call(c.text, J::Array().push(A().t().path)); r.push(x.t == J::Obj ? x[L"text"].str() : x.str()); } return r; }
     else if (testMode && op == L"test.menuitem") {  // what an addon's right-click entry would do with the selection; without one, the entries on offer
@@ -825,7 +866,7 @@ void LoadAddons() {
     addonsLeaving = true;
     while (!tools.empty()) CloseTool(tools.back()->id);
     addonsLeaving = false;
-    ownLists.clear();
+    ownLists.clear(); pictureMakers.clear(); pictureAsked.clear();
     marks.clear(); markRules.clear(); markSets.clear(); quicks.clear();
     for (auto& w : watches) w->gone = true;
     watches.clear();

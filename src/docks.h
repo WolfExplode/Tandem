@@ -15,6 +15,7 @@ struct ViewRow {
     int indent = 0, fold = -1;  // fold: -1 no room for an arrow, 0 closed, 1 open, 2 nothing to fold
     bool head = false, bold = false, faint = false, sel = false;
 };
+struct LiveView;
 struct PanelView {
     wstring key, empty;
     HWND h = nullptr;
@@ -25,6 +26,8 @@ struct PanelView {
     vector<int> cols;  // how wide the cells are
     int top = 0, left = 0, wide = 0, focus = -1, anchor = -1, hot = -1, digits = 0, ticks = 0, charW = 8;
     RECT box{};
+    bool isLive = false;  // shows what a program draws (live.h)
+    std::shared_ptr<LiveView> live;
 };
 struct ToolPanel : DockTab {
     HWND pre = nullptr;
@@ -36,6 +39,7 @@ struct ToolPanel : DockTab {
     RECT say{};  // where the status goes in a panel with views
     int press = 0, change = 0, closed = 0, cell = 0, view = 0, id = 0, tall = 0, drag = -1;
     bool busy = false, wide = false;
+    bool peek = false;  // a quick look at something: opens in a window over Tandem and leaves the keyboard where it is
     bool fit = true;  // may make the panel taller to show all its fields, until the edge is dragged
 };
 vector<std::unique_ptr<ToolPanel>> tools;

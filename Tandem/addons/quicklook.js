@@ -5,7 +5,8 @@ const tell = (what, path) => app.pipe('QuickLook.App.Pipe.{user}', 'QuickLook.Ap
 const close = () => { const was = shown; if (used) tell('Close'); shown = used = false; return was; };
 const follow = () => {
   if (!used) return;
-  const f = app.pane.focused;
+  const f = app.pane.focused, model = app.shared('model view');
+  if (shown && f && model && model(f)) return close();
   if (f && f.path !== last && tell('Switch', f.path)) last = f.path;
 };
 
@@ -17,6 +18,8 @@ app.command({ title: 'Quick Look', key: 'Space', group: 'Quick Look', run: (e) =
   shown = !(shown && path === last); used = true; last = path;
 } });
 app.command({ title: 'Close Quick Look', key: 'Esc', group: 'Quick Look', run: () => close() });
+// The 3D view hands over what it can't show, and takes over what it can.
+app.share('quick look', (path) => { const ok = tell('Toggle', path); if (ok) { shown = used = true; last = path; } return ok; });
 app.on('select', follow);
 app.on('active', follow);
 app.on('open', () => { close(); });

@@ -57,7 +57,7 @@ const dirs = ['a', 'b', 'c', 'd', 'e'].map(n => R + '\\' + n);
     let says = ole([A], r(2)[2] + 60, OUT + '\\tabdrop.png'); await settle(); ok('a folder dropped beside the tabs opens at the end', tabs() === 'a b c one' && app.pane.path === A && says === 'Open in a new tab', [tabs(), says]);
     says = ole([dirs[3], A + '\\top.txt', dirs[4]], r(1)[0] + 2); await settle(); ok('several dropped between two tabs open there, without the files', tabs() === 'a d e b c one' && app.pane.path === dirs[3] && says === 'Open in 2 new tabs', [tabs(), says]);
     ole([A + '\\top.txt'], r(5)[2] + 60); await settle(); ok('a file dropped there does nothing', tabs() === 'a d e b c one' && app.exists(A + '\\top.txt'), tabs());
-    app.mkdir([A + '\\lifted']); ole([A + '\\lifted'], mid(r(4))[0]); await app.sleep(800); ok('the middle of a tab still moves it into that folder', app.exists(dirs[2] + '\\lifted') && app.pane.tabs.length === 6, tabs());
+    app.mkdir([A + '\\lifted']); ole([A + '\\lifted'], mid(r(4))[0]); for (let i = 0; i < 80 && !app.exists(dirs[2] + '\\lifted'); i++) await app.sleep(50); ok('the middle of a tab still moves it into that folder', app.exists(dirs[2] + '\\lifted') && app.pane.tabs.length === 6, tabs());
     await app.trash([dirs[2] + '\\lifted']);
     app.pane.tabs = dirs.slice(0, 3).map((p, i) => ({ path: p, current: i === 0 })); await settle(); app.test('group', 'new', [0, 1], 'Work'); await settle();
     ole([A], r(1)[0] + 2); await settle(); ok('between two tabs of a group it joins them', tabs() === 'a:Work one:Work b:Work c', tabs()); app.pane.tabs = [{ path: B }]; await settle();

@@ -19,7 +19,7 @@ const MAPS = {
   Normal: 'normal normals nrm nor nrml norm nm nmap normalmap normal map',
   Roughness: 'roughness rough rgh roughnessmap',
   Glossiness: 'glossiness gloss glossy gls smoothness smooth',
-  Metalness: 'metalness metallic metal mtl metalic met',
+  Metalness: 'metalness metallic metal mtl metalic met mt',
   Specular: 'specular spec spc reflection refl reflect specularity specularlevel specular level',
   Height: 'height displacement disp displace dsp heightmap height map depth zdepth z depth parallax',
   Bump: 'bump bmp bumpmap',
@@ -208,14 +208,49 @@ function noteFor(a) {
   if (a.frames) return a.frames + ' frames  \u00b7  ' + type;
   return (a.map ? a.map + ' map' : type) + (k ? '  \u00b7  ' + k : '');
 }
-// The picture for a tile: one that came with it, or else the smallest color map, which is the quickest to read.
-function pictureFor(a) {
-  if (a.picture) return a.picture;
-  if (a.kind === 'HDRIs') return a.files[a.files.length - 1].path;
-  if (a.kind !== 'Materials') return '';
-  const color = a.files.filter(f => { const m = read(f.name.slice(0, f.name.length - extOf(f.name).length)); return m && m.map === 'Color'; });
-  return color.length ? color[color.length - 1].path : '';
+// The picture for a tile, if one came with it. Without any, the file that stands for the asset is shown, or a material on a ball.
+const pictureFor = (a) => a.picture || (a.kind === 'HDRIs' ? a.files[a.files.length - 1].path : '');
+// Which of a material's files are the maps Tandem draws on that ball, by their place among them. The smallest of several sizes will do.
+// For a picture that holds several maps, also which channel each is in.
+const PACKED = [[/metallic_?roughness$/, { rough: 1, metal: 2 }], [/mask_?map$/, { metal: 0, dark: 1 }], [/metallic_?smoothness$/, { metal: 0 }], [/a?orm$|arm$/, { dark: 0, rough: 1, metal: 2 }], [/rm[ao]$/, { rough: 0, metal: 1, dark: 2 }], [/mrao?$/, { metal: 0, rough: 1, dark: 2 }]];
+const PARTS = [['dark', /^(ambient_?occlusion|occlusion|ao)$/], ['rough', /^rough/], ['metal', /^metal/]];
+function channels(stem) {
+  const name = stem.toLowerCase().replace(/([_\- .]\d+k?)+$/, '').replace(/[\- .]/g, '_'), known = PACKED.filter(p => p[0].test(name))[0];
+  if (known) return known[1];
+  const o = {};  // rock_AO_Roughness_Metallic: in the order they are named
+  (name.match(/ambient_?occlusion|occlusion|roughness|rough|metalness|metallic|metal|height|displacement|disp|cavity|curvature|curv|(^|_)ao(?=_|$)/g) || []).forEach((w, i) => { const part = PARTS.filter(p => p[1].test(w.replace(/^_/, '')))[0]; if (part && i < 3) o[part[0]] = i; });
+  return o;
 }
+function partsOf(files) {
+  const o = {};
+  files.forEach((f, i) => {
+    const name = f.name || leaf(f.path), stem = name.slice(0, name.length - extOf(name).length), m = read(stem);
+    if (!m) return;
+    if (m.map === 'Color') o.color = i;
+    else if (m.map === 'Normal') { const dx = m.gl === 'DirectX'; if (o.normal === undefined || !dx || o.directX) { o.normal = i; o.directX = dx; } }
+    else if (m.map === 'Roughness') { o.rough = i; o.roughAt = 0; o.gloss = false; }
+    else if (m.map === 'Glossiness' && (o.rough === undefined || o.gloss)) { o.rough = i; o.roughAt = 0; o.gloss = true; }
+    else if (m.map === 'Metalness') { o.metal = i; o.metalAt = 0; }
+    else if (m.map === 'Occlusion') { o.dark = i; o.darkAt = 0; }
+    else if (m.map === 'Packed') { const c = channels(stem); for (const k in c) if (o[k] === undefined || (k === 'rough' && o.gloss)) { o[k] = i; o[k + 'At'] = c[k]; if (k === 'rough') o.gloss = false; } }
+  });
+  return o.color === undefined && o.normal === undefined ? undefined : o;
+}
+const ballOf = (a) => a.kind !== 'Materials' || a.picture ? undefined : partsOf(a.files);
+// For the 3D view: the largest map of each kind among these files, as { color: { path, at (its channel), invert }, normal... }.
+function mapsOf(files) {
+  const l = files.slice().reverse(), o = partsOf(l) || {}, r = {}, stem = (f) => { const n = f.name || leaf(f.path); return n.slice(0, n.length - extOf(n).length); };
+  ['color', 'normal', 'rough', 'metal', 'dark'].forEach(k => { if (o[k] !== undefined) r[k] = { path: l[o[k]].path, at: o[k + 'At'] || 0, invert: k === 'normal' ? !!o.directX : k === 'rough' && !!o.gloss }; });
+  l.forEach(f => { const m = read(stem(f)), k = m && { Emission: 'glow', Opacity: 'see', Roughness: 'rough', Metalness: 'metal', Glossiness: 'rough', Occlusion: 'dark' }[m.map]; if (k && !r[k]) r[k] = { path: f.path, at: 0, invert: m.map === 'Glossiness' }; });
+  return r;
+}
+app.share('maps', mapsOf);
+// The sets of textures among the pictures of one folder, and single pictures as sets of one: [{ name, files, maps, lone }]
+app.share('texture sets', (dir, files) => groupFolder(dir, files, app.store.get('pins', {})).filter(a => a.kind === 'Materials' || (a.kind === 'Images' && !a.frames)).map(a => {
+  if (a.kind === 'Materials') return { name: a.name, files: a.files, maps: mapsOf(a.files) };
+  const m = read(a.name), maps = m ? mapsOf(a.files) : { color: { path: a.files[0].path, at: 0, invert: false } };
+  return { name: m && m.base || a.name, files: a.files, maps, lone: true, plain: !m };
+}));
 const filesIn = (folder) => app.find({ dirs: folder, names: NAMES, kind: 'files', skip: SKIP, limit: 400000 });
 const byOrder = (a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0;
 async function gather(files) {
@@ -234,7 +269,7 @@ async function gather(files) {
   all.forEach(a => { a.order = GROUPS.indexOf(a.kind) + a.name.toLowerCase().replace(/\d+/g, d => ('00000000' + d).slice(-Math.max(8, d.length))); });
   return all.sort(byOrder);
 }
-const tileOf = (a) => ({ label: a.name, note: noteFor(a), kind: ONE[a.kind], picture: pictureFor(a), files: a.files.map(f => ({ path: f.path, size: f.size, modified: f.modified })) });
+const tileOf = (a) => ({ label: a.name, note: noteFor(a), kind: ONE[a.kind], picture: pictureFor(a), ball: ballOf(a), files: a.files.map(f => ({ path: f.path, size: f.size, modified: f.modified })) });
 function put(folder, keep) {
   const have = latest[folder.toLowerCase()], hide = app.store.get('hide', []);
   if (!have || !have.all) return;

@@ -7,7 +7,7 @@
 
 inline const wchar_t* kPrelude = LR"JS(
 (function (g) {
-  var cbs = {}, next = 1 + Math.floor(Math.random() * 2000) * 1000000;  // a late reply to addons from before a reload finds nothing here
+  var shares = {}, cbs = {}, next = 1 + Math.floor(Math.random() * 2000) * 1000000;  // a late reply to addons from before a reload finds nothing here
   function reg(f) { if (typeof f !== 'function') return 0; cbs[next] = f; return next++; }
   g.__call = function (id, json) {
     var f = cbs[id]; if (!f) return 'null';
@@ -61,6 +61,8 @@ inline const wchar_t* kPrelude = LR"JS(
     function job() { return later.apply(null, [].slice.call(arguments).concat([id])); }  // closing one of this addon's panels stops it
     var app = {
       name: id,
+      share: function (what, f) { shares[what] = f; },
+      shared: function (what) { return shares[what]; },
       pane: pane(0), other: pane(1),
       button: function (o) { native('reg.button', id, o.label || '', o.icon || '', o.tip || '', reg(o.run), reg(o.ctrl), line(id), o.source || ''); },
       command: function (o) { native('reg.command', id, o.title, o.key || '', reg(o.run), o.group || '', line(id), o.source || ''); },
@@ -99,7 +101,7 @@ inline const wchar_t* kPrelude = LR"JS(
       },
       run: function (args, o) { o = o || {}; return later('run', [].concat(args).map(String), o.cwd || '', o.title || '', o.show || 'console', reg(o.heard)); },
       open: function (p, o) { native('open', p, o || {}); },
-      panel: function (o) {
+)JS" LR"JS(      panel: function (o) {
         var no, p = {
           get values() { return native('panel.values', no) || {}; },
           set: function (k, v) { native('panel.set', no, k, v); },
@@ -109,17 +111,20 @@ inline const wchar_t* kPrelude = LR"JS(
           button: function (i, o) { native('panel.button', no, i, o); },
           rows: function (r) { native('panel.rows', no, r); },
           view: function (k, o) { native('panel.view', no, k, o); },
+          live: function (k, args, env) { native('panel.live', no, k, [].concat(args).map(String), env || {}); },
+          say: function (k) { native('panel.say', no, k, [].slice.call(arguments, 1).map(function (x) { return String(x).replace(/[\t\r\n]/g, ' '); }).join('\t')); },
           picked: function (k) { return native('panel.picked', no, k) || []; },
           look: function (k, o) { native('panel.look', no, k, o); },
           focus: function (k) { native('panel.focus', no, k); },
           front: function () { native('panel.front', no); },
           get seen() { return native('panel.seen', no) === true; },
+          get peeking() { return native('panel.peeking', no) === true; },
           get folder() { return native('panel.folder', no) || ''; },
           close: function () { native('panel.close', no); }
         };
         function run(f, v) { if (!f) return; var r = f(v, p); if (r && typeof r.then === 'function') r.then(null, report); }
         var bs = o.buttons || [];
-        no = native('panel.open', { title: o.title, height: o.height, dock: o.dock, icon: o.icon, fields: o.fields || [], views: o.views, buttons: bs.map(function (b) { return b.label; }) },
+        no = native('panel.open', { title: o.title, height: o.height, dock: o.dock, icon: o.icon, fields: o.fields || [], views: o.views, peek: !!o.peek, buttons: bs.map(function (b) { return b.label; }) },
           reg(function (i, v) { run(bs[i].run, v); }), reg(function (v) { run(o.change, v); }), reg(function () { if (o.close) o.close(); }), reg(o.cell && function (k, v) { var r = o.cell(k, v, p); if (r && typeof r.then === 'function') r.then(null, report); }), o.rows || null, id,
           reg(o.view && function (what, k, ids, more) { var r = o.view(what, k, ids, more, p); if (r && typeof r.then === 'function') r.then(null, report); }));
         run(o.change, p.values);
@@ -141,6 +146,9 @@ inline const wchar_t* kPrelude = LR"JS(
           get seen() { return native('list.state', k).seen; },
           get active() { return native('list.state', k).active; }
         };
+      },
+      pictures: function (o) {  // for files that Windows has no thumbnail of
+        native('pictures.reg', [].concat(o.types), reg(function (path, to) { new Promise(function (ok) { ok(o.make(path, to)); }).then(function () { native('pictures.made', path, to); }, function (e) { native('pictures.made', path, to); report(e); }); }));
       },
       pickFolder: function (from) { return native('pickfolder', from || ''); },
       choose: function (items, o) { return native('choose', items, o && o.at || ''); },

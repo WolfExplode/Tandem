@@ -94,6 +94,14 @@ for k in (2, 8): put(f'Assets/Sky/lounge_{k}k.hdr', b'#?RADIANCE\n')
 for i in range(20): put(f'Assets/Rain/rain.{i + 1100}.exr', b'v/1\x01')
 for n in ('normal', 'emission', 'masks', 'decal'): put(f'Assets/Decals/007/{n}.png', tone(100, 60, 160))
 for w, c in (('Wood/Oak', (150, 110, 70)), ('Wood/Pine', (190, 150, 100)), ('Brick/Brick', (160, 70, 50))): put(f'Library/Textures/{w}_2K_Color.png', tone(*c)); put(f'Library/Textures/{w}_2K_Normal.png', tone(128, 128, 255))
+# Materials: one that repeats, one that is a sheet of parts, and one with its maps in the channels of a picture
+sheet = Image.new('RGB', (64, 64), (0, 0, 0)); sheet.paste((200, 60, 40), (8, 8, 30, 56)); sheet.paste((60, 60, 200), (36, 20, 60, 40)); b = io.BytesIO(); sheet.save(b, 'png'); put('Balls/Sheet_Color.png', b.getvalue())
+put('Balls/Sheet_Normal.png', tone(128, 128, 255)); put('Balls/Plain_Color.png', tone(40, 160, 60)); put('Balls/Plain_Normal.png', tone(128, 128, 255)); put('Balls/Steel_Color.png', tone(180, 180, 180)); put('Balls/Steel_ORM.png', tone(255, 60, 255)); put('Balls/Shape_Normal.png', tone(128, 128, 255)); put('Balls/Shape_Roughness.png', tone(200, 200, 200)); put('Balls/thing.abc', b'not a model')
+# Boxes with a material each: one named after a set of textures, one that names a picture that has moved, one without any
+box = 'mtllib %s.mtl\n' + ''.join(f'v {x} {y} {z}\n' for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)) + 'vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl %s\n' + ''.join('f ' + ' '.join(f'{v}/{i + 1}' for i, v in enumerate(q)) + '\n' for q in ((1, 2, 4, 3), (5, 7, 8, 6), (1, 5, 6, 2), (3, 4, 8, 7), (1, 3, 7, 5), (2, 6, 8, 4)))
+for n, m, more in ('crate', 'M_Crate', ''), ('barrel', 'other', 'map_Kd C:/gone/barrel wood.png\n'), ('plain', 'nothing', ''):
+    put(f'View/{n}.obj', (box % (n, m)).encode()); put(f'View/{n}.mtl', f'newmtl {m}\nKd 0.8 0.8 0.8\n{more}'.encode())
+put('View/textures/Crate_BaseColor.png', tone(30, 170, 50)); put('View/textures/Crate_Roughness.png', tone(200, 200, 200)); put('View/textures/Crate_Normal_DirectX.png', tone(128, 128, 255)); put('View/textures/barrel wood.png', tone(190, 40, 30)); put('View/zz.txt', b'text')
 put('Library/Models/chair.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'); put('Library/sky.hdr', b'#?RADIANCE\n')
 put('Assets/Decals/007/decal.blend', b'BLENDER'); put('Assets/.alg_meta/x_normal.png', b'-'); put('Assets/.alg_meta/x_basecolor.png', b'-')
 put('Assets/photo.jpg', tone(30, 120, 200)); put('Assets/readme.txt', b'no')

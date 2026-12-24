@@ -368,7 +368,7 @@ void PaintInfo(HDC dc, RECT rc) {
         wstring full = Full(t, e);
         {
             int px = std::min(r - l, S(KindOf(full, e.isDir()) & (M_OTHER | M_FOLDER) ? 96 : 220)) & ~15;
-            Thumb* th = px >= 32 ? GetThumb(PictureOf(e, full), e, px) : nullptr;
+            Thumb* th = px >= 32 ? ItemThumb(full, e, px) : nullptr;
             int h = th ? th->h : IsPicture(Ext(e.name)) || canCover ? px * 2 / 3 : 0;  // hold the space so nothing jumps
             if (th) DrawBmp(dc, *th, l + (r - l - th->w) / 2, y);
             if (h && canCover) { RECT q{ l, y, r, y + h }; zone(q, L"Click to change the cover, or drop a picture here", [] { PickCover(); }, CoverMenu); if (I.dropOn) Round(dc, q, S(5), CLR_INVALID, C::accent); }

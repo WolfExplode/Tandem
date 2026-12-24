@@ -13,13 +13,14 @@ int ViewRowH(const PanelView& v) { return S(v.code ? 18 : 24); }
 bool CanPick(const ViewRow& r) { return !r.head; }
 vector<wstring> PickedIn(const PanelView& v) { vector<wstring> r; for (auto& x : v.r) if (x.sel) r.push_back(x.id); return r; }
 // Tells the addon: what happened, in which view, the picked rows, and the row it happened to.
-void TellView(ToolPanel& tp, const PanelView& v, const wchar_t* what, const vector<wstring>& ids, const J& more = J()) {
+void TellView(ToolPanel& tp, const PanelView& v, const wchar_t* what, const vector<wstring>& ids, const J& more) {
     PostUI([id = tp.id, what = wstring(what), key = v.key, ids, more] {
         auto* t = ToolById(id);
         if (js && t && t->view) js->Call(t->view, J::Array().push(what).push(key).push(ToJ(ids)).push(more));
     });
 }
 void ViewBars(PanelView& v) {
+    if (v.isLive) return;
     RECT r;
     GetClientRect(v.h, &r);
     int page = std::max(1, (int)r.bottom), all = v.pics.empty() ? (int)v.r.size() * ViewRowH(v) : 0;
@@ -202,6 +203,7 @@ LRESULT CALLBACK ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (!at) return DefWindowProcW(h, m, w, l);
     ToolPanel& tp = *self;
     PanelView& v = *at;
+    if (v.isLive) return LiveProc(tp, v, m, w, l);
     static int paint = -1;  // dragging down the ticks sets them all this way
     POINT q{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
     auto rowAt = [&](int y) { int i = (y + v.top) / ViewRowH(v); return y + v.top >= 0 && i < (int)v.r.size() && v.pics.empty() ? i : -1; };

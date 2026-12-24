@@ -13,8 +13,9 @@ A small, script-friendly two-pane file explorer for Windows. The core browses fi
 - **Console** (Ctrl+`): scripts and command-line programs you start run in it instead of opening windows. You can type into them. Turn it off in Settings.
 - **Git** (Ctrl+Shift+G): changed files get a colored name, and the status bar shows the branch. The tab has commits (whole files or single lines), branches, stashes, conflicts, history you can rearrange, and GitHub pull requests. In a folder that holds repositories, at any depth, it lists them all with their branch, changes and commits to push or pull. Double-click one to work on it there, or fetch and pull them together. It uses the [git](https://git-scm.com/) you have, and [gh](https://cli.github.com/) for the GitHub parts. Turn it off under Tools > Addons.
 - **Quick Look** with Space, if [QuickLook](https://github.com/QL-Win/QuickLook) is running. The preview follows the selection; Space or Esc closes it. Ctrl+Space selects without previewing.
+- **3D view** with Space on a model, or on a material in the Library, if [F3D](https://f3d.app) is installed. Drag to turn, right-drag to move, the wheel to come closer, double-click to start over. For FBX and OBJ it finds the color, normal, roughness, metalness and other maps by itself, also when the model has lost track of them. Materials show on a ball or tiled. The view follows the selection, and other files go on to QuickLook. It opens in a window over Tandem; put it in a dock and it stays there.
 - **Library** (Ctrl+Shift+E): the 3D assets of all the folders you add to it, in one place, with one tile per material, model, HDRI, project or picture. The Library panel has the search, the kinds and the folders with their counts; what you pick there shows in the Assets tab, which works like any folder. They open and close together. Search by name, size (`brick 4k`), file type or folder. It opens at once from what it remembers, and follows changes on the disk. Right-click a folder anywhere to add it, and one in the panel to leave it out or remove it. Your files stay where they are. Texture maps are grouped by their names, with their sizes and preview, and a tile drags, copies, tags, renames and deletes all of its files. Right-click to correct a group. To see just one folder this way, right-click it and choose Asset > Show as assets.
-- **Thumbnails** from Windows and the programs that add their own, such as Icaros. Text files, scripts and code show their first lines.
+- **Thumbnails** from Windows and the programs that add their own, such as Icaros. In the Library, a material without a picture of its own is drawn on a ball from its maps, and textures that don't repeat stay flat. Models that Windows has no thumbnail for, such as very large ones, are drawn by [F3D](https://f3d.app) if you have it. Text files, scripts and code show their first lines.
 - **This PC** with each drive's kind, free space and file system, plus network places.
 - **Right-click anything:** drives, This PC, the Recycle Bin, folders in the path or tree, toolbar buttons, tabs, column headings, the status bar, dividers, stars and tags each have a menu of their own. In the lists that drop down, right-click a folder to open it in a new tab, copy its path and so on.
 - **Always ready:** closing the window keeps Tandem in the tray, so it opens at once. Quit from the tray icon or the Help menu.
@@ -39,7 +40,7 @@ Addons run on Chakra, the JavaScript engine built into Windows. Microsoft no lon
 
 ## Build
 
-Needs Windows 10 or 11, Visual Studio 2022 with C++, and CMake.
+Needs Windows 10 or 11, Visual Studio 2022 with C++, and CMake. The 3D view is built too if F3D 3 is installed with its `include` and `lib` folders, as in the zip.
 
 ```powershell
 ./build.ps1

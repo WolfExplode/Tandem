@@ -7,3 +7,15 @@ target_compile_definitions(Tandem PRIVATE UNICODE _UNICODE)
 target_compile_options(Tandem PRIVATE /utf-8 /W3 /O2 /GL)
 target_link_options(Tandem PRIVATE /LTCG)
 target_link_libraries(Tandem PRIVATE bcrypt chakrart comctl32 propsys dwmapi gdiplus msimg32 ole32 shell32 shlwapi user32 gdi32 uxtheme windowscodecs)
+
+# The 3D view needs the library of F3D (https://f3d.app), which comes with its Windows download. Without it only Tandem itself is built.
+set(F3D_DIR "" CACHE PATH "Where F3D is")
+if(EXISTS "${F3D_DIR}/lib/f3d.lib" AND EXISTS "${F3D_DIR}/include/f3d/engine.h")
+  project(Tandem C CXX RC)
+  add_executable(view3d src/view3d/view3d.cpp src/view3d/ufbx/ufbx.c src/view3d/view3d.manifest)
+  set_property(TARGET view3d PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")  # as F3D
+  target_include_directories(view3d PRIVATE "${F3D_DIR}/include")
+  target_compile_definitions(view3d PRIVATE UNICODE _UNICODE)
+  target_compile_options(view3d PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8 /W3 /EHsc> /O2)
+  target_link_libraries(view3d PRIVATE "${F3D_DIR}/lib/f3d.lib" ole32 oleaut32 shell32 windowscodecs gdi32 user32)
+endif()

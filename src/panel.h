@@ -21,6 +21,7 @@ bool IsPicture(const wstring& x) { static const std::set<wstring> s{ L".png", L"
 constexpr int PANEL_TOP = 36, PANEL_ROW = 30;
 #include "soft.h"
 #include "rows.h"
+#include "live.h"
 #include "views.h"
 
 J PanelValues(const ToolPanel& tp) {
@@ -106,7 +107,7 @@ void PlacePanel(ToolPanel& tp) {
 void ThemePanel(ToolPanel& tp) {
     for (auto& f : tp.f) { Themed(f.h, f.type == L"choice" ? L"DarkMode_CFD" : L"DarkMode_Explorer"); if (f.more) Themed(f.more); }
     for (HWND h : tp.btns) Themed(h);
-    for (auto& v : tp.views) { Themed(v->h, L"DarkMode_Explorer"); InvalidateRect(v->h, nullptr, FALSE); }
+    for (auto& v : tp.views) { Themed(v->h, L"DarkMode_Explorer"); LiveColors(*v); InvalidateRect(v->h, nullptr, FALSE); }
     ThemeRows(tp);
     if (tp.pre) Themed(tp.pre);
     InvalidateRect(tp.h, nullptr, TRUE);
@@ -158,7 +159,7 @@ LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (id >= 100 && id < 200 && code == 0) { if (js && id - 100 < (int)tp.btns.size()) PostUI([i = id - 100, id = tp.id] { auto* t = ToolById(id); if (js && t) js->Call(t->press, J::Array().push(i).push(PanelValues(*t))); }); return 0; }
         if (code == EN_SETFOCUS || code == EN_KILLFOCUS) InvalidateRect(h, nullptr, FALSE);
         for (auto& f : tp.f) {
-            if (f.type == L"button" && (HWND)l == f.h && code == BN_CLICKED) { PostUI([k = f.key, id = tp.id] { auto* t = ToolById(id); if (js && t) js->Call(t->cell, J::Array().push(k).push(J())); }); return 0; }
+            if (f.type == L"button" && (HWND)l == f.h && code == BN_CLICKED) { PostUI([k = f.key, id = tp.id] { auto* t = ToolById(id); if (js && t) js->Call(t->cell, J::Array().push(k).push(J())); }); if (!tp.views.empty() && tp.views[0]->isLive) SetFocus(tp.views[0]->h); return 0; }
             if (f.more && (HWND)l == f.more) { wstring s = Trim(WinText(f.h)); if (PickFolder(s)) SetWindowTextW(f.h, s.c_str()); return 0; }
             if (f.type == L"check" && (HWND)l == f.label) { SendMessageW(f.h, BM_CLICK, 0, 0); return 0; }
         }
@@ -194,6 +195,7 @@ J PanelOp(const wstring& op, const J& a) {
         tp.icon = o[L"icon"].str();
         if (!tp.dock.empty() && DockNamed(tp.dock) < 0) return Fail(L"There is no dock called \"" + tp.dock + L"\". Use left, middle, middle2, right or bottom");
         tp.tall = o[L"height"].i();
+        tp.peek = o[L"peek"].b();
         // Opening a tool again starts it afresh in the tab it had.
         size_t slot = tools.size();
         HWND frame = nullptr;
@@ -228,8 +230,8 @@ J PanelOp(const wstring& op, const J& a) {
         SendMessageW(tp.pre, EM_SETMARGINS, EC_LEFTMARGIN, S(8));
         for (auto& x : o[L"views"].a) {
             auto v = std::make_unique<PanelView>();
-            v->key = x[L"key"].str(); v->share = std::max(.05, x[L"share"].num(1)); v->code = x[L"code"].b(); v->many = x[L"many"].b(true); v->paths = x[L"paths"].b(); v->away = x[L"hidden"].b(); v->empty = x[L"empty"].str();
-            v->h = CreateWindowExW(0, L"TandemView", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | (v->code ? WS_HSCROLL : 0) | (v->away ? 0 : WS_VISIBLE), 0, 0, 10, 10, tp.h, nullptr, hInst, nullptr);
+            v->key = x[L"key"].str(); v->share = std::max(.05, x[L"share"].num(1)); v->code = x[L"code"].b(); v->many = x[L"many"].b(true); v->paths = x[L"paths"].b(); v->away = x[L"hidden"].b(); v->empty = x[L"empty"].str(); v->isLive = x[L"live"].b();
+            v->h = CreateWindowExW(0, L"TandemView", L"", WS_CHILD | WS_TABSTOP | (v->isLive ? 0 : WS_VSCROLL) | (v->code ? WS_HSCROLL : 0) | (v->away ? 0 : WS_VISIBLE), 0, 0, 10, 10, tp.h, nullptr, hInst, nullptr);
             tp.views.push_back(std::move(v));
         }
         int b = 100;
@@ -240,7 +242,9 @@ J PanelOp(const wstring& op, const J& a) {
         if (frame) PlaceFrame(frame);
         Held x{ &tp };
         bool waits = std::any_of(std::begin(P), std::end(P), [&](Pane& p) { return std::any_of(p.tabs.begin(), p.tabs.end(), [&](auto& t) { return !t->in && t->app == AppKey(x); }); });
-        if (!frame && !waits && OpensOut(AppKey(x))) Undock(x); else { if (!frame) AddApp(x); ShowApp(&tp); }
+        J out = floatsJ[AppKey(x).c_str()][L"out"];
+        if (!frame && !waits && (OpensOut(AppKey(x)) || (tp.peek && out.t != J::Bool))) Undock(x); else { if (!frame) AddApp(x); ShowApp(&tp); }
+        if (tp.peek) return tp.id;
         if (!tp.views.empty()) { SetFocus(tp.views[0]->h); return tp.id; }
         if (!FocusRow(tp)) for (auto& f : tp.f) if (f.type != L"check" && (f.type != L"folder" || tp.f.size() < 2)) { SetFocus(f.h); SendMessageW(f.h, EM_SETSEL, 0, -1); break; }
         return tp.id;
@@ -257,6 +261,13 @@ J PanelOp(const wstring& op, const J& a) {
         if (!v) return Fail(L"This panel has no view called \"" + a.at(1).str() + L"\"");
         FillView(*v, a.at(2));
     }
+    if (op == L"panel.live" || op == L"panel.say") {
+        auto* v = ViewByKey(tp, a.at(1).str());
+        if (!v || !v->isLive) return Fail(L"This panel has no live view called \"" + a.at(1).str() + L"\"");
+        if (op == L"panel.say") { LiveTell(*v, a.at(2).str()); return J(); }
+        wstring err = StartLive(tp, *v, a.at(2).list(), a.at(3));
+        return err.empty() ? J() : Fail(err);
+    }
     if (op == L"panel.picked") { auto* v = ViewByKey(tp, a.at(1).str()); return v ? ToJ(PickedIn(*v)) : J::Array(); }
     if (op == L"panel.look") for (auto& f : tp.f) if (f.key == a.at(1).str()) {
         const J& o = a.at(2);
@@ -267,6 +278,7 @@ J PanelOp(const wstring& op, const J& a) {
         InvalidateRect(f.h, nullptr, FALSE);
     }
     if (op == L"panel.seen") return J(seen);
+    if (op == L"panel.peeking") return J(tp.peek && tp.frame);
     if (op == L"panel.front") { ShowApp(&tp); return J(); }
     if (op == L"panel.folder") {  // the folder used last in the group its tab is in, or else the active one
         if (Place w = PlaceOf(&tp)) if (Pane& p = P[w.dock]; p.tabs[w.tab]->group) {

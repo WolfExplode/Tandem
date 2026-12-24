@@ -5,6 +5,7 @@
 #include "paint.h"
 #include "folder.h"
 #include "textpic.h"
+#include "ball.h"
 #include <set>
 #include <wincodec.h>
 
@@ -250,7 +251,6 @@ J SelectedJ(const Tab& t) {
     }
     return r;
 }
-const wstring& PictureOf(const Entry& e, const wstring& full) { return e.set && !e.set->picture.empty() ? e.set->picture : full; }
 
 // ---------- layout of a list ----------
 int HeadH() { return S(26); }
@@ -431,14 +431,34 @@ void SelectOnly(Pane& p, int v) {
 #include "loading.h"
 // ---------- thumbnails ----------
 void ViewsRedraw();
-Thumb* GetThumb(const wstring& path, const Entry& e, int px) {
-    wstring key = path + L"|" + std::to_wstring(px) + L"|" + std::to_wstring(e.mt.dwLowDateTime) + (light ? L"|l" : L"");  // pages of text follow the theme
+// Addons can make pictures for files that Windows has none of. They are kept in the data folder, by the file and when it was changed.
+std::map<wstring, int> pictureMakers;  // by extension
+std::set<wstring> pictureAsked;
+wstring MadePicture(const wstring& path, const FILETIME& mt) { return Join(dataDir, L"pictures\\" + std::to_wstring(std::hash<wstring>()(Lower(path) + L"|" + std::to_wstring((uint64_t)mt.dwHighDateTime << 32 | mt.dwLowDateTime))) + L".png"); }
+void AskPicture(const wstring& path, const wstring& to) {
+    auto it = pictureMakers.find(Ext(path));
+    if (!js || it == pictureMakers.end() || !pictureAsked.insert(to).second) return;
+    CreateDirectoryW(Join(dataDir, L"pictures").c_str(), nullptr);
+    js->Call(it->second, J::Array().push(path).push(to));
+}
+Thumb* GetThumb(const wstring& path, const Entry& e, int px, const BallMaps* ball = nullptr) {
+    wstring key = path + L"|" + std::to_wstring(px) + L"|" + std::to_wstring(e.mt.dwLowDateTime) + (ball ? L"|ball" : light ? L"|l" : L"");  // pages of text follow the theme
     auto it = cache.find(key);
     if (it != cache.end()) { lru.splice(lru.begin(), lru, it->second.it); return it->second.ready && it->second.t.bmp ? &it->second.t : nullptr; }
     lru.push_front(key);
     cache[key].it = lru.begin();
-    thumbPool.add([=, dir = e.isDir() && !Rooted(e.name), lit = light, most = S(12)] {
-        Thumb t = dir ? LoadFolderThumb(path, px) : LoadFileThumb(path, px, lit, most);
+    thumbPool.add([=, dir = e.isDir() && !Rooted(e.name), lit = light, most = S(12), maps = ball ? *ball : BallMaps{}, round = ball != nullptr, made = pictureMakers.count(Ext(path)) ? MadePicture(path, e.mt) : L""] {
+        Thumb t;
+        bool ask = false;
+        if (round) t = LoadBall(maps, px);
+        else if (!made.empty()) {
+            t = LoadThumb(path, px, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY);
+            if (t.bmp && Blank(t)) { DeleteObject(t.bmp); t = {}; }
+            WIN32_FILE_ATTRIBUTE_DATA a{};
+            if (!t.bmp) { if (!GetFileAttributesExW(made.c_str(), GetFileExInfoStandard, &a)) ask = true; else if (a.nFileSizeLow) t = LoadThumb(made, px); }  // an empty one: it was tried, in vain
+            if (!t.bmp && !ask) t = LoadThumb(path, px, SIIGBF_ICONONLY);
+        }
+        if (!t.bmp && !ask) t = dir ? LoadFolderThumb(path, px) : LoadFileThumb(path, px, lit, most);
         PostUI([=] {
             auto f = cache.find(key);
             if (f == cache.end()) { if (t.bmp) DeleteObject(t.bmp); return; }
@@ -454,9 +474,18 @@ Thumb* GetThumb(const wstring& path, const Entry& e, int px) {
             for (auto& p : P) InvalidateRect(p.list, nullptr, FALSE);
             ViewsRedraw();
             InfoRedraw();
+            if (ask) AskPicture(path, made);  // last, as the answer can come at once
         });
     });
     return nullptr;
+}
+// The picture of an item in a list. A material without one of its own is shown on a ball.
+Thumb* ItemThumb(const wstring& full, const Entry& e, int px) {
+    if (!e.set || !e.set->picture.empty() || (e.set->ball[0] < 0 && e.set->ball[1] < 0)) return GetThumb(e.set && !e.set->picture.empty() ? e.set->picture : full, e, px);
+    auto& s = *e.set;
+    auto at = [&](int i) { int k = s.ball[i]; return k >= 0 && k < (int)s.files.size() ? Join(s.files[k].dir, s.files[k].name) : wstring(); };
+    BallMaps m{ at(0), at(1), at(2), at(3), at(4), s.ballAt[0], s.ballAt[1], s.ballAt[2], s.gloss, s.directX };
+    return GetThumb(m.color.empty() ? m.normal : m.color, e, px, &m);
 }
 int PathIcon(const wstring& path, bool now = false);
 int IconFor(const wstring& full, const Entry& e) {
@@ -713,7 +742,7 @@ void PaintList(Pane& p, HDC dc, RECT rc) {
             bool lit = e.sel || v == p.drop, foc = v == t.focus && active;
             if (lit || v == p.hot || foc) Round(dc, c, S(6), lit ? C::sel : v == p.hot ? C::hot : C::bg, foc || v == p.drop ? C::accent : CLR_INVALID);
             int px = S(p.thumbPx);
-            if (Thumb* th = GetThumb(PictureOf(e, full), e, px)) DrawBmp(dc, *th, x + (ItemW(t) - th->w) / 2, y + S(8) + (px - th->h) / 2, e.attr & FILE_ATTRIBUTE_HIDDEN ? 150 : 255);
+            if (Thumb* th = ItemThumb(full, e, px)) DrawBmp(dc, *th, x + (ItemW(t) - th->w) / 2, y + S(8) + (px - th->h) / 2, e.attr & FILE_ATTRIBUTE_HIDDEN ? 150 : 255);
             else ImageList_Draw(SmallIcons(), IconFor(full, e), dc, x + (ItemW(t) - S(16)) / 2, y + S(8) + (px - S(16)) / 2, ILD_TRANSPARENT);
             // the name takes one or two lines and the details follow straight after it
             RECT n{ x + S(7), y + S(12) + px, x + ItemW(t) - S(7), y + S(42) + px }, m{ 0, 0, Width(n), 0 };
@@ -756,7 +785,7 @@ void PaintList(Pane& p, HDC dc, RECT rc) {
                     arrow();
                     tick();
                     q.left = c.x + NameX(e);
-                    Thumb* th = t.pics ? GetThumb(PictureOf(e, full), e, S(48)) : nullptr;
+                    Thumb* th = t.pics ? ItemThumb(full, e, S(48)) : nullptr;
                     if (th) DrawBmp(dc, *th, q.left + (S(58) - th->w) / 2, y + (h - th->h) / 2, e.attr & FILE_ATTRIBUTE_HIDDEN ? 150 : 255);
                     else ImageList_Draw(SmallIcons(), IconFor(full, e), dc, q.left + (t.pics ? S(21) : 0), y + (h - S(16)) / 2, ILD_TRANSPARENT);
                     q.left += IconW(t);

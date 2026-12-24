@@ -65,8 +65,8 @@ void Undock(Held x, const POINT* at) {
     }
     if (at) OffsetRect(&r, at->x - S(90) - r.left, at->y - S(14) - r.top);
     else for (size_t i = 0; i < frames.size(); i++) for (HWND f : frames) if (RECT q; GetWindowRect(f, &q) && q.left == r.left && q.top == r.top) OffsetRect(&r, S(28), S(28));
-    bool max = !at && p[L"max"].b();
-    HWND f = CreateWindowExW(WS_EX_CONTROLPARENT, L"TandemFrame", AppTitle(x).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, r.left, r.top, Width(r), Height(r), nullptr, nullptr, hInst, nullptr);
+    bool max = !at && p[L"max"].b(), peek = x.t && x.t->peek;  // a peek stays over the main window and goes with it
+    HWND f = CreateWindowExW(WS_EX_CONTROLPARENT, L"TandemFrame", AppTitle(x).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, r.left, r.top, Width(r), Height(r), peek ? wnd : nullptr, nullptr, hInst, nullptr);
     frames.push_back(f);
     t.frame = f;
     DarkFrame(f);
@@ -74,7 +74,8 @@ void Undock(Held x, const POINT* at) {
     HandTips(x, f);
     PlaceFrame(f);
     Unveil(&t);
-    if (IsWindowVisible(wnd)) { ShowWindow(f, max ? SW_SHOWMAXIMIZED : SW_SHOW); SetForegroundWindow(f); }
+    if (IsWindowVisible(wnd) && peek) { SetWindowPos(f, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); if (at) SetForegroundWindow(f); }
+    else if (IsWindowVisible(wnd)) { ShowWindow(f, max ? SW_SHOWMAXIMIZED : SW_SHOW); SetForegroundWindow(f); }
     if (x.r) ConFit(*x.r);
     KeepPlace(f);
     SaveSoon();
@@ -203,7 +204,7 @@ LRESULT CALLBACK FrameProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Held x = HeldBy(h);
         auto* t = x.tab();
         if (!t) return 0;
-        HWND to = t->kept && IsChild(h, t->kept) ? t->kept : x.t ? GetNextDlgTabItem(t->h, nullptr, FALSE) : t->h;
+        HWND to = t->kept && IsChild(h, t->kept) ? t->kept : x.t && !x.t->views.empty() && x.t->views[0]->isLive ? x.t->views[0]->h : x.t ? GetNextDlgTabItem(t->h, nullptr, FALSE) : t->h;
         if (to) SetFocus(to);
         return 0;
     }

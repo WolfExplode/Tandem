@@ -99,6 +99,16 @@ app.panel({
 - Fields go where `at` says: `'left'` or `'right'` for buttons in the top line, `'over:key'` or `'under:key'` for the column of a view. `main` fills a button with color and `plain` makes it gray
 - The panel also has `.picked(key)`, `.look(key, {label, main, on, off})` for buttons, `.focus(key)`, `.front()` and `.seen`. `.show` works on views too, so give views and fields different keys. Ctrl+Enter in a box calls `cell` with `'enter'`
 
+### What another program draws
+
+A view with `live: true` shows the pictures of a program, such as `view3d.exe` in `models.js`. The program has no window and ends with the panel.
+
+- `panel.live(key, ['program.exe', ...], env)` starts it. The last argument it gets is the name of a shared memory of 3840 × 2160 × 4 bytes
+- It writes a picture there, a row after another, as 0xAARRGGBB, and then the line `frame W H` to its output. It waits for the line `next` before it writes another. The parts of a line have tabs between them
+- It hears `size W H`, `background R G B`, `drag BUTTON DX DY` (0 to turn, 1 to move), `wheel N` and `reset`
+- `panel.say(key, 'word', ...)` sends it a line of your own. Its other lines come to `view` as `'heard'`, with the line in `more`. `'ended'` tells that it stopped, and `'key'` that a letter or digit was pressed
+- A panel with `peek: true` opens in a window over Tandem and leaves the keyboard in the list. Space and Esc close it, and the arrows move in the list. Once the user puts it in a dock it opens there. `.peeking` tells which
+
 ## Lists in a tab of their own
 
 A tab that belongs to the addon and holds one list, such as the assets of `assets.js`. Everything in it works as in a folder: selecting, dragging, sorting, thumbnails, the details.
@@ -176,6 +186,8 @@ For a tool that deserves a window of its own, see [apps/README.md](apps/README.m
 
 - Files: `readText`, `writeText`, `exists`, `list`, `rename`, `mkdir` (one path or a list), and `copy`, `move`, `trash` (these three return promises)
 - More files: `copyAs(pairs)` and `moveAs(pairs)` take `[[from, to], ...]` with full paths. `renameAll(pairs)` returns `{done, problem}` and handles swapped names
+- `pictures({types: ['.abc'], make: async (path, to) => …})` makes thumbnails for files that Windows has none of. Write a PNG to `to`, or an empty file if it can't be done. They are kept, and asked for again when the file changes. `models.js` is an example
+- `share('name', f)` offers a function to other addons, and `shared('name')` gives it, or nothing if no addon has it. Look it up when you need it, as addons load in the order of their names
 - `pickFolder(from)` asks the user for a folder, and gives its path or `''`
 - `find({dirs, names, skip, contains, kind, deep, hidden, minSize, maxSize, after, before, tags, stars, limit})` returns a promise of items with `rel`, the path inside the folder. It stops at 100,000 unless `limit` says otherwise. For more, give it rules (see below)
 - `hash(path, 'sha256' or 'md5')`, `convertImage(from, to, {width, height, rotate, quality})`, `splitFile(path, size, folder)`, `joinFiles(parts, to)`: promises. `stop()` ends any that this addon is running, and `find`
