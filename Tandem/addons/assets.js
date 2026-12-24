@@ -1,4 +1,7 @@
-// Shows a folder of 3D assets, with everything below it, as one tile per asset: a material with all its texture maps, a model, an HDRI.
+// Shows 3D assets as one tile each: a material with all its texture maps, a model, an HDRI. Either those of one folder, with everything
+// below it, or the library: the folders the user keeps assets in, all together.
+// The library is an app of two tabs. The Library panel is its home, with the search, the kinds and the folders; what is picked there
+// shows in the Assets tab. They open together, and closing the panel closes both.
 // Nothing on the disk is moved or changed. A tile stands for its files: dragging, copying, tagging and deleting it does so for all of them.
 
 // ---------- telling files apart ----------
@@ -213,8 +216,9 @@ function pictureFor(a) {
   const color = a.files.filter(f => { const m = read(f.name.slice(0, f.name.length - extOf(f.name).length)); return m && m.map === 'Color'; });
   return color.length ? color[color.length - 1].path : '';
 }
-async function look(folder) {
-  const files = await app.find({ dirs: folder, names: NAMES, kind: 'files', skip: SKIP, limit: 400000 });
+const filesIn = (folder) => app.find({ dirs: folder, names: NAMES, kind: 'files', skip: SKIP, limit: 400000 });
+const byOrder = (a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0;
+async function gather(files) {
   const pins = app.store.get('pins', {}), dirs = {}, together = {}, all = [];
   for (const f of files) {
     if (f.name.slice(0, 2) === '._') continue;  // what a Mac leaves beside each file
@@ -228,14 +232,14 @@ async function look(folder) {
     if (n > 15000) { n = 0; await app.sleep(1); }  // the window shares this thread
   }
   all.forEach(a => { a.order = GROUPS.indexOf(a.kind) + a.name.toLowerCase().replace(/\d+/g, d => ('00000000' + d).slice(-Math.max(8, d.length))); });
-  return all.sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
+  return all.sort(byOrder);
 }
+const tileOf = (a) => ({ label: a.name, note: noteFor(a), kind: ONE[a.kind], picture: pictureFor(a), files: a.files.map(f => ({ path: f.path, size: f.size, modified: f.modified })) });
 function put(folder, keep) {
   const have = latest[folder.toLowerCase()], hide = app.store.get('hide', []);
   if (!have || !have.all) return;
   const list = have.all.filter(a => hide.indexOf(a.kind) < 0), title = titleFor(folder);
-  const tiles = list.map(a => ({ label: a.name, note: noteFor(a), kind: ONE[a.kind], picture: pictureFor(a), files: a.files.map(f => ({ path: f.path, size: f.size, modified: f.modified })) }));
-  const groups = list.map(a => a.kind);
+  const tiles = list.map(tileOf), groups = list.map(a => a.kind);
   for (const pane of panes()) if (same(pane.path, folder) && (keep ? pane.title === title : pane === have.pane || !panes().some(p => p !== pane && same(p.path, folder)) || pane.path === app.pane.path)) {
     const fresh = pane.title !== title;
     pane.show(title, tiles, groups, { keep });
@@ -247,7 +251,7 @@ function put(folder, keep) {
 async function show(folder, keep) {
   const key = folder.toLowerCase(), mine = latest[key] = { all: latest[key] && latest[key].all }, start = Date.now();
   if (!keep) app.toast('Looking for assets\u2026');
-  const all = await look(folder);
+  const all = await gather(await filesIn(folder));
   if (latest[key] !== mine) return;  // a newer look has started
   mine.all = all;
   mine.took = Date.now() - start;
@@ -261,16 +265,17 @@ async function show(folder, keep) {
 // Keeps the lists up to date. A big folder is looked through again less often.
 let watched = '', due = {};
 function follow() {
-  const now = panes().filter(showing).map(p => p.path);
+  const now = panes().filter(showing).map(p => p.path).concat(P ? folders().map(f => f.path) : []).filter((x, i, l) => l.indexOf(x) === i);
   if (now.join('|') === watched) return;
   watched = now.join('|');
   app.watch(now, async (folder) => {
     if (due[folder]) return;
     due[folder] = true;
-    const last = latest[folder.toLowerCase()];
-    await app.sleep(Math.max(1000, (last && last.took || 0) * 5));
+    const last = latest[folder.toLowerCase()], part = parts[folder.toLowerCase()];
+    await app.sleep(Math.max(1000, Math.max(last && last.took || 0, part && part.took || 0) * 5));
     due[folder] = false;
     if (panes().some(p => showing(p) && same(p.path, folder))) await show(folder, true);
+    if (P && inLibrary(folder)) await scan(folder);
   });
 }
 app.on('navigate', follow);
@@ -281,8 +286,8 @@ const toggle = () => {
   if (showing(pane)) { delete latest[folder.toLowerCase()]; return pane.go(folder); }
   return show(folder);
 };
-app.command({ title: 'Assets: materials, models and HDRIs', key: 'Ctrl+Shift+E', group: 'Assets', run: toggle });
-app.menu({ label: 'Show as assets', when: (items) => items.length === 1 && items[0].isDir, run: ([f]) => { app.pane.go(f.path); return show(f.path); } });
+app.command({ title: 'Show this folder as assets', group: 'Assets', run: toggle });
+app.menu({ label: 'Show as assets', group: 'Asset', when: (items) => items.length === 1 && items[0].isDir, run: ([f]) => { app.pane.go(f.path); return show(f.path); } });
 
 const kinds = (at) => {
   const hide = app.store.get('hide', []), i = app.choose(GROUPS.map(g => ({ label: g, on: hide.indexOf(g) < 0 })));
@@ -297,6 +302,219 @@ app.status(path => {
   const hide = app.store.get('hide', []);
   return { text: hide.length ? GROUPS.filter(g => hide.indexOf(g) < 0).join(', ') || 'No kinds' : 'All assets', tip: 'Click to choose the kinds of assets to show' };
 }, { click: kinds });
+
+// ---------- the library ----------
+// What is in its folders is kept in a file, so that it opens at once; the disk is looked through afterwards and while it is open.
+const ICON = '\uE7B8', INDEX = app.dataFolder + '\\library.json', KIND_ICONS = { Materials: '\uE790', Models: '\uE7B8', HDRIs: '\uE706', Projects: '\uE8A5', Images: '\uE8B9' };
+const list = app.listTab({ key: 'library', title: 'Assets', icon: ICON, empty: 'Add a folder to the library, and its assets show here', fill: (again) => again ? scan() : fill() });
+const bare = (p) => p.replace(/\\+$/, ''), low = (p) => bare(p).toLowerCase(), within = (p, dir) => p === dir || p.indexOf(dir + '\\') === 0;  // both in lower case
+const folders = () => app.store.get('library', []), inLibrary = (p) => folders().some(f => same(f.path, p));  // [{ path, out: [folders left out, in lower case] }]
+const parts = {};  // by library folder: its files, the assets they make, and a sum that tells whether anything changed
+let P = null, all = [], text = '', kind = '', under = '', reading = null, scanning = false, waiting = {}, tree = {};
+const unfolded = {};
+app.store.get('unfolded', []).forEach(k => { unfolded[k] = true; });
+
+const signOf = (files) => {
+  let sum = files.length;
+  for (const f of files) { let h = f.size + f.modified % 1e9; for (let i = 0; i < f.path.length; i++) h = (h * 31 + f.path.charCodeAt(i)) | 0; sum = (sum + h) % 9e15; }
+  return sum;
+};
+function save() {
+  const o = {};
+  folders().forEach(f => {
+    const part = parts[f.path.toLowerCase()], dirs = {};
+    if (!part) return;
+    part.files.forEach(x => { const d = parent(x.path); (dirs[d] = dirs[d] || []).push(leaf(x.path), x.size, x.modified); });
+    o[f.path] = dirs;
+  });
+  app.writeText(INDEX, JSON.stringify({ version: 1, folders: o }));
+}
+async function readIndex() {
+  let o = {};
+  try { if (app.exists(INDEX)) o = JSON.parse(app.readText(INDEX)).folders || {}; } catch (e) { app.log('The library file could not be read, so it is made again', String(e)); }
+  for (const f of folders()) {
+    const dirs = o[f.path], files = [];
+    if (!dirs) continue;
+    for (const d in dirs) { const l = dirs[d]; for (let i = 0; i < l.length; i += 3) files.push({ path: d + '\\' + l[i], name: l[i], size: l[i + 1], modified: l[i + 2] }); }
+    parts[f.path.toLowerCase()] = { files, sign: signOf(files), all: await gather(files) };
+  }
+}
+async function fill() {
+  if (reading) return;  // asked for twice when Tandem starts: by the tab and by the panel
+  await (reading = readIndex());
+  reading = null;
+  if (!P && !list.isOpen) return;
+  lay(false);
+  return scan();
+}
+// Looks through the folders again, or one of them. A second request waits for the first.
+async function scan(only) {
+  if (only) waiting[only.toLowerCase()] = true; else folders().forEach(f => { waiting[f.path.toLowerCase()] = true; });
+  if (scanning) return;
+  scanning = true;
+  say();
+  try {
+    for (let key; (key = Object.keys(waiting)[0]);) {
+      delete waiting[key];
+      const f = folders().filter(x => x.path.toLowerCase() === key)[0];
+      if (!f || !app.exists(f.path)) continue;  // a drive that isn't there keeps what was known about it
+      const start = Date.now();
+      let files = await filesIn(f.path);
+      if (!P) return;
+      const now = folders().filter(x => x.path.toLowerCase() === key)[0];
+      if (!now) continue;
+      files = keepIn(now, files);
+      const sign = signOf(files), had = parts[key];
+      if (had && had.sign === sign) { had.took = Date.now() - start; continue; }
+      parts[key] = { files, sign, all: await gather(files), took: Date.now() - start };
+      lay(true);
+      save();
+    }
+  } finally { scanning = false; say(); }
+}
+const keepIn = (f, files) => !(f.out || []).length ? files : files.filter(x => { const p = x.path.toLowerCase(); return !f.out.some(o => within(p, o)); });
+async function regroup() {
+  for (const key in parts) parts[key].all = await gather(parts[key].files);
+  lay(true);
+}
+// Puts everything in the Assets tab, which then shows only what is picked and searched for.
+function lay(keep) {
+  all = [].concat(...folders().map(f => (parts[f.path.toLowerCase()] || { all: [] }).all)).sort(byOrder);
+  if (list.isOpen) list.fill(all.map(tileOf), all.map(a => a.kind), { keep });
+  grow();
+  sift();
+}
+// The folders with assets in them, and how many of each kind are in and below each.
+function grow() {
+  tree = {};
+  const roots = folders().map(f => low(f.path));
+  for (const a of all) {
+    let d = bare(parent(a.files[0].path)), k = d.toLowerCase(), below = null;
+    const root = roots.filter(r => within(k, r))[0];
+    if (!root) continue;
+    for (;;) {
+      const fresh = !tree[k], n = tree[k] = tree[k] || { path: d, all: 0, kids: [] };
+      n.all++;
+      n[a.kind] = (n[a.kind] || 0) + 1;
+      if (below) n.kids.push(below);
+      below = fresh && k !== root ? k : null;
+      if (k === root) break;
+      d = parent(d); k = d.toLowerCase();
+    }
+  }
+  if (under && !tree[under]) under = '';
+}
+const count = (n, k) => n ? n[k || 'all'] || 0 : 0;
+const natural = (k) => k.replace(/\d+/g, d => ('00000000' + d).slice(-Math.max(8, d.length)));
+function rows() {
+  if (!P) return;
+  const l = folders(), r = [], total = (k) => l.reduce((n, f) => n + count(tree[low(f.path)], k), 0), here = (k) => under ? count(tree[under], k) : total(k);
+  if (l.length) {
+    r.push({ id: 'k:', text: 'All assets', icon: '\uE71D', side: number(here('')) });
+    GROUPS.forEach(g => { if (total(g)) r.push({ id: 'k:' + g, text: g, icon: KIND_ICONS[g], side: number(here(g)), faint: !here(g) }); });
+    r.push({ id: 'h', text: 'Folders', head: true }, { id: 'f:', text: 'All folders', icon: '\uE8F1', side: number(total(kind)) });
+  }
+  // A folder with a single asset is left to its tile. One without any of this kind stays, in gray, so that nothing jumps around.
+  const add = (key, path, name, indent, away) => {
+    const n = tree[key], kids = n ? n.kids.filter(k => tree[k].all > 1 || k === under) : [], isOpen = kids.length > 0 && !!unfolded[key];
+    r.push({ id: 'f:' + key, text: name, icon: '\uE8D5', side: away ? 'not there' : number(count(n, kind)), faint: away || !count(n, kind), indent, fold: kids.length ? isOpen : 'none', copy: path });
+    if (isOpen) kids.map(k => [natural(leaf(k)), k]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).forEach(k => add(k[1], tree[k[1]].path, leaf(tree[k[1]].path), indent + 1));
+  };
+  l.map(f => [natural(leaf(low(f.path))), f]).sort((a, b) => a[0] < b[0] ? -1 : 1).forEach(x => add(low(x[1].path), x[1].path, leaf(bare(x[1].path)) || x[1].path, 0, !app.exists(x[1].path)));
+  P.view('places', { rows: r, pick: ['k:' + kind, 'f:' + under], empty: 'Add the folders where you keep textures, models and HDRIs. Their files stay where they are.' });
+  P.look('add', { main: !l.length });
+}
+let found = 0;
+const say = () => { if (P) P.status(!all.length ? scanning ? 'Looking\u2026' : '' : (found === all.length ? number(all.length) + (all.length === 1 ? ' asset' : ' assets') : number(found) + ' of ' + number(all.length)) + (scanning ? '  \u00b7  updating' : '')); };
+function sift() {
+  found = list.sift({ text, kinds: kind ? [ONE[kind]] : [], under: under && tree[under] ? tree[under].path : '' });
+  say();
+  rows();
+}
+
+// ---------- the folders of the library ----------
+function addFolder(path) {
+  const l = folders(), key = low(path), into = l.filter(f => within(key, low(f.path)))[0];
+  if (into) {  // there already, unless it was left out
+    const out = (into.out || []).filter(o => !within(key, o) && !within(o, key));
+    if (out.length === (into.out || []).length) return app.toast(leaf(bare(path)) + ' is already in the library' + (key === low(into.path) ? '' : ', as part of ' + leaf(bare(into.path))));
+    into.out = out;
+  } else {
+    const inside = l.filter(f => within(low(f.path), key));  // those give way to the folder they are in
+    l.push({ path: path.length > 3 ? bare(path) : path, out: [].concat(...inside.map(f => f.out || [])) });
+    inside.forEach(f => { l.splice(l.indexOf(f), 1); delete parts[f.path.toLowerCase()]; });
+    unfolded[key] = true;
+    keepFolds();
+  }
+  app.store.set('library', l);
+  if (!P) return openLibrary();
+  show1st();
+  follow();
+  grow();
+  sift();
+  return scan(into ? into.path : l[l.length - 1].path);
+}
+function dropFolder(key) {
+  const l = folders(), root = l.filter(f => low(f.path) === key)[0], into = root || l.filter(f => within(key, low(f.path)))[0];
+  if (!into) return;
+  if (root) { l.splice(l.indexOf(root), 1); delete parts[root.path.toLowerCase()]; app.toast(leaf(bare(root.path)) + ' is no longer in the library. Its files are untouched'); }
+  else into.out = (into.out || []).filter(o => !within(o, key)).concat(key);
+  app.store.set('library', l);
+  if (under && within(under, key)) under = '';
+  follow();
+  const part = !root && parts[into.path.toLowerCase()];
+  if (part) { part.files = keepIn(into, part.files); part.sign = signOf(part.files); part.all = part.all.filter(a => !within(a.files[0].path.toLowerCase(), key)); }
+  lay(true);
+  save();
+}
+const keepFolds = () => app.store.set('unfolded', Object.keys(unfolded));
+function folderMenu(key) {
+  const f = folders().filter(x => low(x.path) === key)[0], path = f ? f.path : tree[key] && tree[key].path;
+  if (!path) return;
+  const on = [['Open in a tab', () => app.pane.go(path, { newTab: true })]];
+  if (f) on.push(['Look for changes now', () => scan(f.path)]);
+  if (f && (f.out || []).length) on.push(['Bring back what was left out (' + f.out.length + ')', () => { const l = folders(); l.forEach(x => { if (x.path === f.path) x.out = []; }); app.store.set('library', l); return scan(f.path); }]);
+  on.push([f ? 'Remove from the library' : 'Leave out of the library', () => dropFolder(key)]);
+  const i = app.choose(on.map(x => x[0]));
+  if (i >= 0) return on[i][1]();
+}
+
+// ---------- its panel ----------
+const show1st = () => { if (!list.seen) list.open(true); };
+function openLibrary() {
+  if (P && P.seen && list.seen) return P.close();
+  if (P) { P.front(); show1st(); P.focus('find'); return; }
+  text = '';
+  P = app.panel({
+    title: 'Library', dock: 'left', icon: ICON, height: 420,
+    views: [{ key: 'places', many: false }],
+    fields: [{ key: 'again', type: 'button', at: 'right', value: '\uE72C', plain: true }, { key: 'find', at: 'over:places', hint: 'Search assets' }, { key: 'add', type: 'button', at: 'under:places', value: 'Add a folder' }],
+    change: (v) => { if (v.find === text) return; text = v.find; show1st(); sift(); },
+    cell: (key) => {
+      if (key === 'again') return scan();
+      if (key === 'add') { const p = app.pickFolder(app.pane.path); if (p) return addFolder(p); }
+    },
+    view: (what, view, ids, more) => {
+      const id = what === 'pick' || what === 'menu' ? more : ids[0];
+      if (!id) return;
+      const v = id.slice(2), isFolder = id[0] === 'f';
+      if (what === 'fold') { if (more) unfolded[v] = true; else delete unfolded[v]; keepFolds(); return rows(); }
+      if (what === 'pick') { if (isFolder) under = v; else kind = v; show1st(); return sift(); }
+      if (what === 'menu' && isFolder && v) return folderMenu(v);
+      if (what === 'open' && isFolder && tree[v]) app.pane.go(tree[v].path, { newTab: true });
+    },
+    close: () => { P = null; all = []; tree = {}; kind = under = text = ''; reading = null; for (const k in parts) delete parts[k]; list.close(); follow(); }
+  });
+  rows();
+  const had = list.isOpen;
+  show1st();
+  if (had) fill().then(null, e => app.log(String(e && e.stack || e)));  // a new tab asks by itself
+  follow();
+  P.focus('find');
+}
+app.command({ title: 'Library', key: 'Ctrl+Shift+E', group: 'Assets', run: openLibrary });
+app.menu({ label: 'Add to the library', group: 'Asset', when: (items) => items.length > 0 && items.every(i => i.isDir) && items.some(i => !inLibrary(i.path)), run: async (items) => { for (const i of items) await addFolder(i.path); } });
+app.on('start', async () => { await app.sleep(1500); if (list.isOpen && !P) openLibrary(); });  // the tab never stays without its panel, such as when addons are loaded again
 
 // ---------- one asset ----------
 // Its files, in a new tab of their folder.
@@ -315,7 +533,7 @@ app.on('open', (item) => {
   files(item.files);
   return true;
 });
-const tiles = () => showing(app.pane) ? app.pane.tiles.filter(t => t.files) : [];
+const tiles = () => showing(app.pane) || app.pane.list === list.id ? app.pane.tiles.filter(t => t.files) : [];
 app.menu({ label: 'Show its files', group: 'Asset', when: () => { const t = tiles(); return t.length === 1 && t[0].files.length > 1; }, run: () => files(tiles()[0].files) });
 
 // Corrections by hand, remembered by path
@@ -323,7 +541,8 @@ const pin = (paths, id) => {
   const pins = app.store.get('pins', {});
   paths.forEach(p => { if (id === null) delete pins[p.toLowerCase()]; else pins[p.toLowerCase()] = id; });
   app.store.set('pins', pins);
-  return show(app.pane.path, true);
+  if (P) regroup();
+  return app.pane.list === list.id ? undefined : show(app.pane.path, true);
 };
 const isPinned = (t) => { const pins = app.store.get('pins', {}); return t.some(x => x.files.some(p => pins[p.toLowerCase()] !== undefined)); };
 const pictures = (t) => t.length && t.every(x => x.files.every(p => KIND[extOf(p)] === 'image'));

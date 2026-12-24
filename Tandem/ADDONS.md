@@ -94,10 +94,24 @@ app.panel({
 
 - A view has `key`, `share` (of the width), `code` (fixed-width letters and line numbers), `many: false` (one row at a time), `paths` (the folder part is gray), `empty` (what it says without rows) and `hidden`
 - `panel.view(key, {rows, pick, top, empty, more, pictures})` fills it. Rows with the same `id` as before stay picked. `pick` lists the ids to pick, `top` scrolls up, `more: true` asks for more rows near the end, and `pictures` shows `[[label, path], ...]` instead of rows
-- A row has `id`, `text`, `side` (at the right), `cells` (a list of columns at the right, in line with those of the other rows; each is text or `[text, color]`), `color`, `sideColor`, `icon`, `tags`, `bold`, `faint`, `head: true` for a heading, and `tick`: 0, 1 or 2 for partly. In code it has `kind` (`add`, `del`, `hunk`, `note` or `title`), the line numbers `a` and `b`, and `mark: [from, to]` for the part that changed
-- `view` hears `'pick'`, `'tick'` (`more` is on or off), `'open'` (double-click or Enter), `'menu'` (right-click), `'delete'`, `'more'` and `'size'`
+- A row has `id`, `text`, `side` (at the right), `cells` (a list of columns at the right, in line with those of the other rows; each is text or `[text, color]`), `color`, `sideColor`, `icon`, `tags`, `bold`, `faint`, `indent` and `fold` for a tree (`true` is open, `false` closed, and `'none'` leaves room for the arrow), `head: true` for a heading, and `tick`: 0, 1 or 2 for partly. In code it has `kind` (`add`, `del`, `hunk`, `note` or `title`), the line numbers `a` and `b`, and `mark: [from, to]` for the part that changed
+- `view` hears `'pick'`, `'tick'` (`more` is on or off), `'open'` (double-click or Enter), `'menu'` (right-click), `'delete'`, `'more'`, `'size'` and `'fold'` (`more` is on when the row should open; send the rows again)
 - Fields go where `at` says: `'left'` or `'right'` for buttons in the top line, `'over:key'` or `'under:key'` for the column of a view. `main` fills a button with color and `plain` makes it gray
 - The panel also has `.picked(key)`, `.look(key, {label, main, on, off})` for buttons, `.focus(key)`, `.front()` and `.seen`. `.show` works on views too, so give views and fields different keys. Ctrl+Enter in a box calls `cell` with `'enter'`
+
+## Lists in a tab of their own
+
+A tab that belongs to the addon and holds one list, such as the assets of `assets.js`. Everything in it works as in a folder: selecting, dragging, sorting, thumbnails, the details.
+
+```js
+const list = app.listTab({ key: 'big', title: 'Big files', icon: '\uE8B7', empty: 'Nothing big here', fill: async () => list.fill(await app.find({ dirs: app.dataFolder, minSize: 1e6 })) });
+app.command({ title: 'Big files', run: () => list.open() });
+```
+
+- `fill` runs when the tab needs its items: when it opens, also after a restart, and with `true` when the user refreshes it. `list.fill(items, groups, {keep})` takes the same as `pane.show`; `keep` keeps the selection and the scrolling. It works while the tab is out of view
+- `list.sift({text, kinds, under})` shows only what has every word, is of one of the `kinds` and is below a folder, without sending the items again. It returns how many are left
+- The list also has `.open()` (`.open(false)` leaves it in the background), `.close()`, `.isOpen`, `.seen`, `.active`, `.items`, `.selected`, `.tiles` and `.id`, which `app.pane.list` is while the tab is the active one. Folders the user opens from it go in a tab beside it
+- An app of several tabs stays tidy when one of them is its home. In `assets.js` that is the panel: the command opens both, the panel's `close` closes the list, and picking something in the panel brings the list back if it was closed
 
 ## Sections in the Details pane
 
@@ -162,6 +176,7 @@ For a tool that deserves a window of its own, see [apps/README.md](apps/README.m
 
 - Files: `readText`, `writeText`, `exists`, `list`, `rename`, `mkdir` (one path or a list), and `copy`, `move`, `trash` (these three return promises)
 - More files: `copyAs(pairs)` and `moveAs(pairs)` take `[[from, to], ...]` with full paths. `renameAll(pairs)` returns `{done, problem}` and handles swapped names
+- `pickFolder(from)` asks the user for a folder, and gives its path or `''`
 - `find({dirs, names, skip, contains, kind, deep, hidden, minSize, maxSize, after, before, tags, stars, limit})` returns a promise of items with `rel`, the path inside the folder. It stops at 100,000 unless `limit` says otherwise. For more, give it rules (see below)
 - `hash(path, 'sha256' or 'md5')`, `convertImage(from, to, {width, height, rotate, quality})`, `splitFile(path, size, folder)`, `joinFiles(parts, to)`: promises. `stop()` ends any that this addon is running, and `find`
 - `await meta(path)` gives a file's details: `title`, `artist`, `album`, `year`, `comment`, `tags` (a list), `rating` (0 to 5), `cover` (true or false) and more, with `editable` listing what can be changed. `await setMeta([{path, title, tags, rating, cover}], 'Undo label')` changes them in one step that can be undone, and gives a list of problems. `cover` takes a picture file, and `''` clears a field

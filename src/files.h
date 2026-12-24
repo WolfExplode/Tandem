@@ -5,7 +5,7 @@
 // ---------- listing ----------
 struct Entry;
 // Several files shown as one item, such as the texture maps of a material. An addon makes these for a result list.
-struct Bundle { vector<Entry> files; wstring note, kind, picture; };  // note: a line under the name. picture: the file to show, if it isn't the first
+struct Bundle { vector<Entry> files; wstring note, kind, picture; mutable wstring words; };  // note: a line under the name. picture: the file to show, if it isn't the first
 struct Entry {
     wstring name;   // file name, or "C:\" in the drive list
     wstring dir;    // containing folder; only set in result lists

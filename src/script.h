@@ -44,6 +44,7 @@ inline const wchar_t* kPrelude = LR"JS(
       get items() { return native('pane.items', which, false); },
       get tiles() { return native('pane.items', which, 2); },
       get title() { return native('pane.title', which); },
+      get list() { return native('pane.list', which); },
       get focused() { return native('pane.focused', which); },
       get paths() { return this.selected.map(function (i) { return i.path; }); },
       go: function (p, o) { return native('pane.go', which, p, !!(o && o.newTab)); },
@@ -124,7 +125,25 @@ inline const wchar_t* kPrelude = LR"JS(
         run(o.change, p.values);
         return p;
       },
-)JS" LR"JS(      choose: function (items, o) { return native('choose', items, o && o.at || ''); },
+)JS" LR"JS(      listTab: function (o) {
+        var k = id + '|' + o.key;
+        native('list.reg', k, o.icon || '', o.empty || '', reg(function (again) { var r = o.fill && o.fill(again); if (r && typeof r.then === 'function') r.then(null, report); }));
+        return {
+          id: k,
+          open: function (front) { native('list.open', k, o.title, o.dock || '', front !== false); },
+          fill: function (items, groups, x) { native('list.fill', k, items, groups || [], !!(x && x.keep)); },
+          sift: function (x) { return native('list.sift', k, x || {}) || 0; },
+          close: function () { native('list.close', k); },
+          get selected() { return native('list.items', k, 1); },
+          get items() { return native('list.items', k, 0); },
+          get tiles() { return native('list.items', k, 2); },
+          get isOpen() { return native('list.state', k).open; },
+          get seen() { return native('list.state', k).seen; },
+          get active() { return native('list.state', k).active; }
+        };
+      },
+      pickFolder: function (from) { return native('pickfolder', from || ''); },
+      choose: function (items, o) { return native('choose', items, o && o.at || ''); },
       settings: {
         get: function (k, d) { var v = native('settings.get')[k]; return v === undefined || v === null ? d : v; },
         set: function (k, v) { native('settings.set', k, v); }

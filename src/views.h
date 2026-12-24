@@ -46,6 +46,7 @@ void RevealRow(PanelView& v, int i) {
     if (y < v.top) ScrollView(v, y); else if (y + h > v.top + r.bottom) ScrollView(v, y + h - r.bottom);
 }
 bool Ticks(const PanelView& v) { return std::any_of(v.r.begin(), v.r.end(), [](auto& r) { return r.tick >= 0; }); }
+int FoldX(const PanelView& v, const ViewRow& r) { return S(8) + (v.ticks ? S(24) : 0) + r.indent * S(14); }  // where the arrow of a row is
 int GutterW(const PanelView& v) { return (v.ticks ? S(VIEW_TICK) : 0) + (v.digits ? 2 * (v.digits * v.charW + S(8)) : 0); }
 
 void DrawTick(HDC d, RECT c, int on, bool hot) {
@@ -111,6 +112,8 @@ void PaintView(PanelView& v, HDC d, RECT r) {
         if (x.sel || i == v.hot || (focus && i == v.focus)) Round(d, box, S(4), x.sel ? focus ? C::sel : Mix(C::bg, C::sel, .7) : i == v.hot ? C::hot : C::bg, focus && i == v.focus ? C::accent : CLR_INVALID);
         int l = S(10), e = q.right - S(10);
         if (x.tick >= 0) { DrawTick(d, { l, mid - S(7), l + S(14), mid + S(7) }, x.tick, i == v.hot && v.hotTick); l += S(24); } else if (v.ticks) l += S(24);
+        l += x.indent * S(14);
+        if (x.fold >= 0) { if (x.fold < 2) Text(d, x.fold ? L"\uE70D" : L"\uE76C", { l - S(2), q.top, l + S(12), q.bottom }, fTiny, C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE); l += S(16); }
         if (!x.icon.empty()) { Text(d, x.icon, { l, q.top, l + S(18), q.bottom }, IsGlyph(x.icon) ? fGlyph : fUi, x.color != CLR_INVALID ? Readable(x.color) : C::accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE); l += S(24); }
         if (!x.side.empty()) {
             int w = std::min(TextW(d, x.side, fSmall), (e - l) / 2);
@@ -174,6 +177,12 @@ void TellTicks(ToolPanel& tp, PanelView& v, const vector<int>& rows, bool on) {
     InvalidateRect(v.h, nullptr, FALSE);
     if (!ids.empty()) TellView(tp, v, L"tick", ids, J(on));
 }
+// Asks the addon to open or close a row; it sends the rows again.
+bool FoldRow(ToolPanel& tp, PanelView& v, int i, int open = -1) {
+    if (i < 0 || i >= (int)v.r.size() || v.r[i].fold < 0 || v.r[i].fold > 1 || v.r[i].fold == open) return false;
+    TellView(tp, v, L"fold", { v.r[i].id }, J(!v.r[i].fold));
+    return true;
+}
 // Clicking a tick changes every picked row when the row is one of them.
 void ClickTick(ToolPanel& tp, PanelView& v, int i) {
     if (i < 0 || i >= (int)v.r.size() || v.r[i].tick < 0) return;
@@ -215,6 +224,7 @@ LRESULT CALLBACK ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetFocus(h);
         int i = rowAt(q.y);
         if (i < 0) return 0;
+        if (v.r[i].fold >= 0 && v.r[i].fold < 2 && q.x >= FoldX(v, v.r[i]) - S(4) && q.x < FoldX(v, v.r[i]) + S(16)) { FoldRow(tp, v, i); return 0; }
         SetCapture(h);
         if (onTick(i, q.x)) { ClickTick(tp, v, i); paint = v.r[i].tick; v.anchor = i; return 0; }
         PickRow(tp, v, i, shift, ctrl);
@@ -278,7 +288,10 @@ LRESULT CALLBACK ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case VK_NEXT: to += page; break;
         case VK_HOME: to = 0; break;
         case VK_END: to = n - 1; break;
-        case VK_LEFT: case VK_RIGHT: if (v.code) { v.left += w == VK_LEFT ? -S(40) : S(40); ViewBars(v); InvalidateRect(h, nullptr, FALSE); } return 0;
+        case VK_LEFT: case VK_RIGHT: if (v.code) { v.left += w == VK_LEFT ? -S(40) : S(40); ViewBars(v); InvalidateRect(h, nullptr, FALSE); return 0; }
+            if (v.focus < 0 || FoldRow(tp, v, v.focus, w == VK_RIGHT) || w == VK_RIGHT) return 0;
+            for (int i = v.focus; i-- > 0 && !v.r[i].head;) if (v.r[i].indent < v.r[v.focus].indent) { PickRow(tp, v, i, false, false); break; }  // to the row it is in
+            return 0;
         case VK_SPACE: if (v.focus >= 0) ClickTick(tp, v, v.focus); return 0;
         case VK_RETURN: if (v.focus >= 0) TellView(tp, v, L"open", PickedIn(v), v.r[v.focus].id); return 0;
         case VK_DELETE: if (!PickedIn(v).empty()) TellView(tp, v, L"delete", PickedIn(v)); return 0;
@@ -297,7 +310,7 @@ LRESULT CALLBACK ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     return DefWindowProcW(h, m, w, l);
 }
-// { rows: [{ id, text, side, sideColor, icon, color, tags, cells: [text or [text, color]], tick, head, bold, faint, kind, a, b, mark: [from, to], copy }], pick: [ids], top, empty, pictures: [[label, path]], more }
+// { rows: [{ id, text, side, sideColor, icon, color, tags, indent, fold (true, false or "none"), cells: [text or [text, color]], tick, head, bold, faint, kind, a, b, mark: [from, to], copy }], pick: [ids], top, empty, pictures: [[label, path]], more }
 void FillView(PanelView& v, const J& o) {
     if (o[L"empty"].t == J::Str) v.empty = o[L"empty"].s;
     if (o[L"more"].t != J::Null) v.more = o[L"more"].b();
@@ -320,6 +333,7 @@ void FillView(PanelView& v, const J& o) {
                 if (k == L"id") r.id = q.str(); else if (k == L"text") r.text = q.str(); else if (k == L"side") r.side = q.str(); else if (k == L"icon") r.icon = q.str(); else if (k == L"kind") r.kind = q.str(); else if (k == L"copy") r.copy = q.str();
                 else if (k == L"color") r.color = ParseColor(q.str()); else if (k == L"sideColor") r.sideColor = ParseColor(q.str());
                 else if (k == L"tick") r.tick = q.t == J::Null ? -1 : q.i(); else if (k == L"head") r.head = q.b(); else if (k == L"bold") r.bold = q.b(); else if (k == L"faint") r.faint = q.b();
+                else if (k == L"indent") r.indent = std::clamp(q.i(), 0, 30); else if (k == L"fold") r.fold = q.t == J::Bool ? q.b() : q.t == J::Str ? 2 : -1;
                 else if (k == L"a") r.a = q.i(); else if (k == L"b") r.b = q.i(); else if (k == L"mark") { r.m0 = q.at(0).i(); r.m1 = q.at(1).i(); } else if (k == L"tags") r.tags = q.list();
                 else if (k == L"cells") for (auto& c : q.a) r.cells.push_back({ c.t == J::Arr ? c.at(0).str() : c.str(), c.t == J::Arr ? ParseColor(c.at(1).str()) : CLR_INVALID });
             }
@@ -353,7 +367,7 @@ void FillView(PanelView& v, const J& o) {
         std::unordered_set<wstring> ids(want.begin(), want.end());
         int first = -1;
         for (int i = 0; i < (int)v.r.size(); i++) { v.r[i].sel = !v.r[i].head && ids.count(v.r[i].id); if (v.r[i].sel && first < 0) first = i; }
-        if (first >= 0) { v.focus = v.anchor = first; RevealRow(v, first); }
+        if (first >= 0 && !(v.focus >= 0 && v.focus < (int)v.r.size() && v.r[v.focus].sel)) { v.focus = v.anchor = first; RevealRow(v, first); }
     }
     ViewBars(v);
     InvalidateRect(v.h, nullptr, FALSE);

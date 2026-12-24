@@ -128,7 +128,7 @@ void CloseTabs(Pane& p, const std::function<bool(int)>& which) {
     for (int i = (int)gone.size() - 1; i >= 0; i--) {
         int j = gone[i];
         *p.tabs[j]->stop = true;
-        p.closedTabs.push_back(TabJ(*p.tabs[j]));
+        if (p.tabs[j]->owner.empty()) p.closedTabs.push_back(TabJ(*p.tabs[j]));
         p.tabs.erase(p.tabs.begin() + j);
         if (cur > j) cur--;
     }
@@ -447,11 +447,11 @@ void OpenMenu(int pi, POINT q);
 void TabIcon(HDC dc, const Tab& t, RECT r) {  // r: 18 wide
     if (t.lock) Text(dc, L"\uE72E", r, fGlyph, C::accent);
     else if (t.isApp()) { Held x = HeldIn(t.in); wstring g = AppIcon(x); Text(dc, g, r, g[0] >= 0xE000 && g[0] < 0xF900 ? fGlyph : fUi, x.r ? x.r->done && x.r->code && !x.r->stopped ? C::warn : x.r->done ? C::dim : C::accent : C::accent); }
-    else if (!t.results.empty()) Text(dc, t.visits ? L"\uE81C" : t.bin ? L"\uE74D" : L"\uE721", r, fGlyph, C::accent);
+    else if (!t.results.empty()) Text(dc, ListIcon(t), r, fGlyph, C::accent);
     else ImageList_Draw(SmallIcons(), PathIcon(t.path), dc, r.left - S(1), r.top + (Height(r) - S(16)) / 2, ILD_TRANSPARENT);
 }
 wstring TabTip(const Tab& t) {
-    if (!t.isApp()) return t.path.empty() ? L"This PC" : t.path;
+    if (!t.isApp()) return !t.owner.empty() ? Title(t) : t.path.empty() ? L"This PC" : t.path;
     Held x = HeldIn(t.in);
     if (x.r) return x.r->command.substr(0, 600) + (x.r->cwd.empty() ? L"" : L"\nin " + x.r->cwd) + L"\n" + RunTime(*x.r);
     return Title(t) + (x.t && !x.t->status.empty() ? L"\n" + x.t->status : L"");

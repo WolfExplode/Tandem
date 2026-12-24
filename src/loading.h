@@ -81,7 +81,16 @@ void Finish(int gen, std::shared_ptr<Loaded> L, bool keep, bool last) {
         return;
     }
 }
+// Asks an addon for what goes in its list. "again": the user wants it looked up afresh.
+void AskFill(const wstring& key, bool again) { if (auto* l = ListOf(key); l && l->fill) PostUI([cb = l->fill, key, again] { if (auto* l = ListOf(key); js && l && l->fill == cb) js->Call(cb, J::Array().push(J(again))); }); }
+void Reread(Pane& p) { if (Tab& t = p.t(); t.owner.empty()) Load(p, t); else AskFill(t.owner, true); }
 void Load(Pane& p, Tab& t, bool keep) {
+    bool prune = std::exchange(t.prune, false);
+    if (!t.owner.empty() && (t.fresh || (t.fixed && !prune))) {  // its addon keeps it up to date
+        if (t.fresh) { t.loading = true; AskFill(t.owner, false); }
+        if (&t == &p.t()) { Watch((int)(&p - P)); UpdateFacts(p); SetTimer(wnd, 7, 120, nullptr); }
+        return;
+    }
     int gen = t.gen = nextGen++;
     *t.stop = true;
     t.stop = std::make_shared<std::atomic<bool>>(false);
@@ -96,14 +105,14 @@ void Load(Pane& p, Tab& t, bool keep) {
         return;
     }
     auto stop = t.stop, enough = t.enough;
-    std::thread([=, path = t.path, open = t.open, res = !t.results.empty(), visits = t.visits, bin = t.bin, have = t.results.empty() ? vector<Entry>() : t.items, sort = t.sort, desc = t.desc, group = t.groupBy, flat = t.flat, fresh = t.fresh, hid = hidden, fixed = t.fixed && !t.results.empty(), names = t.groupNames, then = t.then] {
+    std::thread([=, path = t.path, open = t.open, res = !t.results.empty(), visits = t.visits, bin = t.bin, have = t.results.empty() ? vector<Entry>() : t.items, sort = t.sort, desc = t.desc, group = t.groupBy, flat = t.flat, fresh = t.fresh, hid = hidden, fixed = t.fixed && !t.results.empty(), names = t.groupNames, then = t.then, ours = !t.owner.empty() && !prune] {
         auto L = std::make_shared<Loaded>();
         DWORD err = 0;
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         vector<wstring> none;
         if (res) {
             L->items = bin ? ReadBin() : have;
-            if (!visits && !bin) std::erase_if(L->items, [&](Entry& e) {  // gone since the search
+            if (!visits && !bin && !ours) std::erase_if(L->items, [&](Entry& e) {  // gone since the search
                 if (*stop) return false;
                 if (!e.set) return !Exists(At(path, e));
                 auto left = std::make_shared<Bundle>(*e.set);
@@ -216,9 +225,10 @@ J ViewJ(const Tab& t) {
     v.set(L"sort", t.sort).set(L"desc", J(t.desc)).set(L"thumbs", J(t.thumbs)).set(L"compact", J(t.compact)).set(L"pics", J(t.pics)).set(L"groupBy", t.groupBy).set(L"columns", ToJ(t.show)).set(L"then", th);
     return v;
 }
-void SaveView(Tab& t) { if (t.results.empty() && !t.visits) viewsJ.set(Lower(t.path).c_str(), ViewJ(t)); }
+wstring ViewKey(const Tab& t) { return t.owner.empty() ? Lower(t.path) : L"|" + t.owner; }
+void SaveView(Tab& t) { if ((t.results.empty() || !t.owner.empty()) && !t.visits) viewsJ.set(ViewKey(t).c_str(), ViewJ(t)); }
 void ApplyView(Tab& t) {
-    const J& own = viewsJ[Lower(t.path).c_str()];
+    const J& own = viewsJ[ViewKey(t).c_str()];
     const J& v = own.t == J::Obj || t.path.empty() ? own : setJ[L"view"];  // This PC has a look of its own
     t.autoView = v.t != J::Obj;
     t.then.clear();
@@ -229,6 +239,7 @@ void ApplyView(Tab& t) {
     t.thumbs = v[L"thumbs"].b(); t.compact = v[L"compact"].b(); t.pics = v[L"pics"].b();
     t.groupBy = v[L"groupBy"].i(-1);
     t.show = v[L"columns"].list();
+    if (!t.owner.empty() && t.autoView) { t.autoView = false; t.thumbs = true; }
 }
 void EndEdit(bool commit);
 void ShowFolder(Pane& p);
@@ -250,7 +261,7 @@ void Go(Pane& p, wstring path, bool push = true) {
     ShowFolder(p);
     Tab& t = p.t();
     Visited(path);
-    if (t.lock && !SameText(t.path, path)) { NewTab(p, path); p.t().wantFocus = focus; return; }  // a locked tab stays where it is
+    if (!t.owner.empty() || (t.lock && !SameText(t.path, path))) { NewTab(p, path); p.t().wantFocus = focus; return; }  // a locked tab stays where it is, and so does the list of an addon
     if (push && (t.path != path || !t.results.empty())) { t.back.push_back(t.path); t.fwd.clear(); }
     if (focus.empty() && !t.path.empty() && SameText(Parent(t.path), path)) focus = path.empty() ? t.path : Leaf(t.path);
     if (t.results.empty() && !t.loading) t.spots[Lower(t.path)] = { t.flat, t.scroll, t.focus >= 0 && t.focus < (int)t.vis.size() ? t.items[t.vis[t.focus]].name : L"" };
@@ -313,8 +324,8 @@ void CloseTab(Pane& p, int i) {
     int pi = (int)(&p - P);
     if (p.tabs[i]->lock) { Toast(L"This tab is locked"); return; }
     if (p.tabs[i]->isApp()) { CloseApp(p.tabs[i]->in); return; }
-    if (pi <= MID2 && std::count_if(p.tabs.begin(), p.tabs.end(), [](auto& t) { return !t->isApp(); }) < 2) return;  // the last folder stays
-    p.closedTabs.push_back(TabJ(*p.tabs[i]));
+    if (pi <= MID2 && p.tabs[i]->owner.empty() && std::count_if(p.tabs.begin(), p.tabs.end(), [](auto& t) { return !t->isApp(); }) < 2) return;  // the last folder stays
+    if (p.tabs[i]->owner.empty()) p.closedTabs.push_back(TabJ(*p.tabs[i]));  // an addon opens its own again
     *p.tabs[i]->stop = true;
     TakeTab(pi, i);
     FixAct();
@@ -322,24 +333,30 @@ void CloseTab(Pane& p, int i) {
     TidyGroups();
     SaveSoon();
 }
-// "keep" puts a fresh copy of the same list in place of the old one: the selection, the filter and the scrolling stay.
+// Puts a fresh copy of a list in place of the old one: the selection, the filter and the scrolling stay.
+bool Refill(Pane& p, Tab& t, vector<Entry> v, vector<wstring> groups) {
+    bool shown = &t == &p.t();
+    if (shown && edMode == Ed::Rename && &P[edPane] == &p) return false;  // not while a name is being typed
+    std::unordered_set<wstring> sel;
+    wstring foc = t.focus >= 0 && t.focus < (int)t.vis.size() ? Full(t, t.items[t.vis[t.focus]]) : L"";
+    for (auto& e : t.items) if (e.sel) sel.insert(Full(t, e));
+    for (auto& e : v) e.sel = !sel.empty() && sel.count(Full(t, e)) > 0;
+    *t.stop = true;
+    t.gen = nextGen++;
+    t.items = std::move(v); t.fixed = !groups.empty(); t.groupNames = std::move(groups); t.loading = false; t.focus = t.anchor = -1;
+    if (!shown) return true;
+    Arrange(p);
+    for (int i = 0; i < (int)t.vis.size() && t.focus < 0; i++) if (Full(t, t.items[t.vis[i]]) == foc) t.focus = t.anchor = i;
+    UpdateFacts(p);
+    SetTimer(wnd, 7, 120, nullptr);
+    InvalidateRect(wnd, nullptr, FALSE);
+    return true;
+}
+// "keep": when that list is on show already, only what is in it changes.
 void ShowResults(Pane& p, const wstring& title, vector<Entry> v, vector<wstring> groups = {}, bool keep = false) {
+    if (!p.t().owner.empty()) { NewTab(p, L""); keep = false; }
     Tab& t = p.t();
-    if (keep && t.results == title) {
-        if (edMode == Ed::Rename && &P[edPane] == &p) return;  // not while a name is being typed
-        std::unordered_set<wstring> sel;
-        wstring foc = t.focus >= 0 && t.focus < (int)t.vis.size() ? Full(t, t.items[t.vis[t.focus]]) : L"";
-        for (auto& e : t.items) if (e.sel) sel.insert(Full(t, e));
-        for (auto& e : v) e.sel = !sel.empty() && sel.count(Full(t, e)) > 0;
-        *t.stop = true;
-        t.gen = nextGen++;
-        t.items = std::move(v); t.fixed = !groups.empty(); t.groupNames = std::move(groups); t.loading = false; t.focus = t.anchor = -1;
-        Arrange(p);
-        for (int i = 0; i < (int)t.vis.size() && t.focus < 0; i++) if (Full(t, t.items[t.vis[i]]) == foc) t.focus = t.anchor = i;
-        SetTimer(wnd, 7, 120, nullptr);
-        InvalidateRect(wnd, nullptr, FALSE);
-        return;
-    }
+    if (keep && t.results == title) { Refill(p, t, std::move(v), std::move(groups)); return; }
     if (t.results.empty()) { t.back.push_back(t.path); t.fwd.clear(); }
     t.gen = nextGen++;
     *t.stop = true;
@@ -348,7 +365,7 @@ void ShowResults(Pane& p, const wstring& title, vector<Entry> v, vector<wstring>
     Watch((int)(&p - P));
     InvalidateRect(wnd, nullptr, FALSE);
 }
-void Refresh() { for (auto& p : P) if (p.last() >= 0) Load(p, p.t()); }
+void Refresh() { for (auto& p : P) if (p.last() >= 0) { p.t().prune = true; Load(p, p.t()); } }
 void SetFlat(Pane& p, Flat f) {
     Tab& t = p.t();
     if (t.path.empty() || !t.results.empty()) { Toast(L"Flat view needs a folder"); return; }

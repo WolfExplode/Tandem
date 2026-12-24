@@ -93,5 +93,7 @@ put('Assets/Models/chair.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'); put('As
 for k in (2, 8): put(f'Assets/Sky/lounge_{k}k.hdr', b'#?RADIANCE\n')
 for i in range(20): put(f'Assets/Rain/rain.{i + 1100}.exr', b'v/1\x01')
 for n in ('normal', 'emission', 'masks', 'decal'): put(f'Assets/Decals/007/{n}.png', tone(100, 60, 160))
+for w, c in (('Wood/Oak', (150, 110, 70)), ('Wood/Pine', (190, 150, 100)), ('Brick/Brick', (160, 70, 50))): put(f'Library/Textures/{w}_2K_Color.png', tone(*c)); put(f'Library/Textures/{w}_2K_Normal.png', tone(128, 128, 255))
+put('Library/Models/chair.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'); put('Library/sky.hdr', b'#?RADIANCE\n')
 put('Assets/Decals/007/decal.blend', b'BLENDER'); put('Assets/.alg_meta/x_normal.png', b'-'); put('Assets/.alg_meta/x_basecolor.png', b'-')
 put('Assets/photo.jpg', tone(30, 120, 200)); put('Assets/readme.txt', b'no')

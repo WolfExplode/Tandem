@@ -152,6 +152,7 @@ LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_COMMAND: {
         int id = LOWORD(w), code = HIWORD(w);
+        if (id == IDCANCEL) for (auto& f : tp.f) if (f.type == L"text" && f.at.rfind(L"over:", 0) == 0 && f.h == GetFocus() && GetWindowTextLengthW(f.h)) { SetWindowTextW(f.h, L""); return 0; }  // Esc empties a search first
         if (id == IDCANCEL) { PostUI([id = tp.id] { CloseTool(id); }); return 0; }
         if (id == IDOK) id = 100;  // Enter presses the first button
         if (id >= 100 && id < 200 && code == 0) { if (js && id - 100 < (int)tp.btns.size()) PostUI([i = id - 100, id = tp.id] { auto* t = ToolById(id); if (js && t) js->Call(t->press, J::Array().push(i).push(PanelValues(*t))); }); return 0; }
@@ -270,7 +271,7 @@ J PanelOp(const wstring& op, const J& a) {
     if (op == L"panel.folder") {  // the folder used last in the group its tab is in, or else the active one
         if (Place w = PlaceOf(&tp)) if (Pane& p = P[w.dock]; p.tabs[w.tab]->group) {
             Tab* best = nullptr;
-            for (auto& x : p.tabs) if (!x->isApp() && x->group == p.tabs[w.tab]->group && (!best || x->used > best->used)) best = x.get();
+            for (auto& x : p.tabs) if (x->plain() && x->group == p.tabs[w.tab]->group && (!best || x->used > best->used)) best = x.get();
             if (best) return best->path;
         }
         return A().t().path;

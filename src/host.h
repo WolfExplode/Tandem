@@ -29,6 +29,7 @@ J TabJ(const Tab& t) {
     j.set(L"path", t.path).set(L"name", t.name).set(L"lock", J(t.lock)).set(L"color", ColorText(t.color));
     if (t.flat != Flat::Off) j.set(L"flat", (int)t.flat);
     if (t.bin) j.set(L"bin", J(true));
+    if (!t.owner.empty()) j.set(L"list", t.owner).set(L"title", t.results);
     if (auto x = GroupBy(t.group)) j.set(L"group", g.set(L"id", x->id).set(L"name", x->name).set(L"color", ColorText(x->color)).set(L"shut", J(x->shut)));
     return j;
 }
@@ -40,6 +41,7 @@ std::unique_ptr<Tab> TabFrom(const J& j) {  // older sessions stored just the pa
     t->name = j[L"name"].str(); t->lock = j[L"lock"].b(); t->color = ParseColor(j[L"color"].str());
     t->flat = t->path.empty() ? Flat::Off : (Flat)std::clamp(j[L"flat"].i(), 0, 3);
     t->fresh = true;
+    if (t->owner = j[L"list"].str(); !t->owner.empty()) { t->results = j[L"title"].str(L"List"); t->path.clear(); t->flat = Flat::Off; }
     if (const J& g = j[L"group"]; g.t == J::Obj) {  // joins the group if it is still there, else brings it back
         int id = g[L"id"].i();
         COLORREF c = ParseColor(g[L"color"].str(), kColors[0].second);
@@ -84,10 +86,81 @@ wstring ListDir() {
     for (auto& e : v) if (!e.isDir() && ticks(e.mt) + 864000000000ull < ticks(now)) DeleteFileW(Join(dir, e.name).c_str());
     return dir;
 }
+bool addonsLeaving = false;  // they are being loaded again
+// The items an addon gives for a list. Each is a path, what app.find gave for it, or { label, files, note, kind, picture } for one tile.
+vector<Entry> ReadItems(const J& items, const J& names, vector<wstring>& groups) {
+    vector<Entry> v;
+    size_t at = 0;
+    // A path, or what app.find gave for it, which saves asking the disk again
+    auto file = [](const J& x, Entry& e) {
+        wstring f = x.t == J::Obj ? x[L"path"].str() : x.str();
+        if (x.t == J::Obj && x[L"modified"].t == J::Num && x[L"size"].t == J::Num) {
+            uint64_t ms = (uint64_t)((x[L"modified"].num() + 11644473600000.0) * 10000);
+            e.name = Leaf(f); e.size = (uint64_t)x[L"size"].num(); e.attr = x[L"isDir"].b() ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+            e.mt = e.ct = { (DWORD)ms, (DWORD)(ms >> 32) };
+        } else if (!EntryAt(f, e)) return false;
+        e.dir = Parent(f);
+        return true;
+    };
+    for (auto& f : items.a) {
+        wstring g = names.at(at++).str();
+        Entry e;
+        if (f.t == J::Obj && f[L"files"].t == J::Arr) {
+            auto set = std::make_shared<Bundle>();
+            uint64_t size = 0;
+            for (auto& x : f[L"files"].a) if (Entry k; file(x, k)) { size += k.size; set->files.push_back(std::move(k)); }
+            if (set->files.empty()) continue;
+            set->note = f[L"note"].str(); set->kind = f[L"kind"].str(); set->picture = f[L"picture"].str();
+            e = set->files[0];
+            e.size = size;
+            e.label = f[L"label"].str(e.name);
+            e.set = set;
+        } else if (!file(f, e)) continue;
+        if (!names.a.empty()) { if (groups.empty() || groups.back() != g) groups.push_back(g); e.group = (int)groups.size() - 1; }
+        v.push_back(std::move(e));
+    }
+    return v;
+}
+J ItemsJ(const Tab& t, int which) {  // everything shown, the files selected, or (2) the items selected
+    if (which && which != 2) return SelectedJ(t);
+    J r = J::Array();
+    for (int v : t.vis) if (!which || t.items[v].sel) r.push(ItemJ(t, t.items[v]));
+    return r;
+}
+J ListOp(const wstring& op, const J& a) {
+    wstring key = a.at(0).str();
+    if (op == L"list.reg") {
+        if (auto* l = ListOf(key)) { l->fill = a.at(3).i(); return J(); }
+        ownLists.push_back({ key, a.at(1).str(), a.at(2).str(), a.at(3).i() });
+        if (Place w = ListPlace(key); w && P[w.dock].tabs[w.tab]->fresh) AskFill(key, false);
+        return J();
+    }
+    if (op == L"list.open") { if (wstring d = a.at(2).str(); !d.empty() && DockNamed(d) < 0) return Fail(L"There is no dock called \"" + d + L"\""); OpenList(key, a.at(1).str(L"List"), a.at(2).str(), a.at(3).b()); return J(); }
+    if (op == L"list.close") { if (!addonsLeaving) CloseList(key); return J(); }  // it is there for the addon when it is back
+    Place w = ListPlace(key);
+    if (op == L"list.state") { J r; return r.set(L"open", J((bool)w)).set(L"seen", J(w && Browsing(w.dock) && P[w.dock].cur == w.tab)).set(L"active", J(w && w.dock == act && P[act].cur == w.tab)); }
+    if (!w) return op == L"list.items" ? J::Array() : J();
+    Tab& t = *P[w.dock].tabs[w.tab];
+    bool shown = &t == &P[w.dock].t();
+    if (op == L"list.items") return ItemsJ(t, a.at(1).i());
+    if (op == L"list.fill") { vector<wstring> groups; auto v = ReadItems(a.at(1), a.at(2), groups); FillList(key, std::move(v), std::move(groups), a.at(3).b()); return J(); }
+    if (op == L"list.sift") {
+        Sift s;
+        wstring word;
+        for (wchar_t c : Lower(a.at(1)[L"text"].str()) + L" ") if (c != L' ') word += c; else if (!word.empty()) s.words.push_back(std::exchange(word, L""));
+        for (auto& k : a.at(1)[L"kinds"].list()) s.kinds.insert(k);
+        s.under = a.at(1)[L"under"].str();
+        if (s.words != t.sift.words || s.kinds != t.sift.kinds || !SameText(s.under, t.sift.under)) { t.sift = s; t.scroll = 0; t.focus = t.anchor = -1; }
+        if (shown) { Arrange(P[w.dock]); UpdateFacts(P[w.dock]); SetTimer(wnd, 7, 120, nullptr); Redraw(); }
+        return (double)std::count_if(t.items.begin(), t.items.end(), [&](const Entry& e) { return Passes(t.sift, e); });
+    }
+    return J();
+}
 J Host(const wstring& op, const J& a) {
     auto S0 = [&](int i) { return a.at(i).str(); };
     ToolPanel* front = testMode ? FrontTool() : nullptr;
     auto cbk = [](int id, J v, const wstring& err = L"") { if (js) js->Call(id, J::Array().push(v).push(err)); };
+    if (op.rfind(L"list.", 0) == 0) return ListOp(op, a);
     if (op.rfind(L"pane.", 0) == 0) {
         int i = a.at(0).i() ? Other() : act;
         Pane& p = P[i];
@@ -95,12 +168,8 @@ J Host(const wstring& op, const J& a) {
         if (op == L"pane.path") return t.path;
         if (op == L"pane.shown") return J(i == act || Browsing(i));
         if (op == L"pane.title") return t.results;
-        if (op == L"pane.items") {  // everything shown, the files selected, or (2) the items selected
-            if (a.at(1).b() && a.at(1).i() != 2) return SelectedJ(t);
-            J r = J::Array();
-            for (int v : t.vis) if (!a.at(1).b() || t.items[v].sel) r.push(ItemJ(t, t.items[v]));
-            return r;
-        }
+        if (op == L"pane.list") return t.owner;
+        if (op == L"pane.items") return ItemsJ(t, a.at(1).b() ? std::max(1, a.at(1).i()) : 0);
         if (op == L"pane.focused") {  // the selected item the keyboard is on, or the first selected one
             if (t.focus >= 0 && t.focus < (int)t.vis.size() && t.items[t.vis[t.focus]].sel) return ItemJ(t, t.items[t.vis[t.focus]]);
             for (int v : t.vis) if (t.items[v].sel) return ItemJ(t, t.items[v]);
@@ -130,53 +199,24 @@ J Host(const wstring& op, const J& a) {
         }
         if (op == L"pane.tabs") {
             J r = J::Array();
-            for (int k = 0; k < (int)p.tabs.size(); k++) { if (Tab& x = *p.tabs[k]; !x.isApp()) r.push(TabJ(x).set(L"current", J(&x == &t))); }  // addons only see the folders
+            for (int k = 0; k < (int)p.tabs.size(); k++) { if (Tab& x = *p.tabs[k]; x.plain()) r.push(TabJ(x).set(L"current", J(&x == &t))); }  // addons only see the folders
             return r;
         }
-        if (op == L"pane.tab") { int n = a.at(1).i(); Use(i); for (int k = 0; k < (int)p.tabs.size(); k++) if (!p.tabs[k]->isApp() && !n--) { SetTab(p, k); break; } SetFocus(p.list); }
+        if (op == L"pane.tab") { int n = a.at(1).i(); Use(i); for (int k = 0; k < (int)p.tabs.size(); k++) if (p.tabs[k]->plain() && !n--) { SetTab(p, k); break; } SetFocus(p.list); }
         if (op == L"pane.settabs") {
             if (a.at(1).a.empty()) return Fail(L"There must be at least one tab");
             EndEdit(false);
-            for (auto& x : p.tabs) if (!x->isApp()) *x->stop = true;
-            std::erase_if(p.tabs, [](auto& x) { return !x->isApp(); });
+            for (auto& x : p.tabs) if (x->plain()) *x->stop = true;
+            std::erase_if(p.tabs, [](auto& x) { return x->plain(); });
             int at = 0;
             p.cur = 0;
-            for (auto& x : a.at(1).a) { if (x[L"current"].b()) p.cur = at; J y = x; std::erase_if(y.o, [](auto& v) { return v.first == L"app"; }); p.tabs.insert(p.tabs.begin() + at++, TabFrom(y)); }
+            for (auto& x : a.at(1).a) { if (x[L"current"].b()) p.cur = at; J y = x; std::erase_if(y.o, [](auto& v) { return v.first == L"app" || v.first == L"list"; }); p.tabs.insert(p.tabs.begin() + at++, TabFrom(y)); }
             TidyGroups();
             SetTab(p, p.cur);
         }
         if (op == L"pane.show") {
-            vector<Entry> v;
             vector<wstring> groups;
-            size_t at = 0;
-            // A path, or what app.find gave for it, which saves asking the disk again
-            auto file = [](const J& x, Entry& e) {
-                wstring f = x.t == J::Obj ? x[L"path"].str() : x.str();
-                if (x.t == J::Obj && x[L"modified"].t == J::Num && x[L"size"].t == J::Num) {
-                    uint64_t ms = (uint64_t)((x[L"modified"].num() + 11644473600000.0) * 10000);
-                    e.name = Leaf(f); e.size = (uint64_t)x[L"size"].num(); e.attr = x[L"isDir"].b() ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
-                    e.mt = e.ct = { (DWORD)ms, (DWORD)(ms >> 32) };
-                } else if (!EntryAt(f, e)) return false;
-                e.dir = Parent(f);
-                return true;
-            };
-            for (auto& f : a.at(2).a) {
-                wstring g = a.at(3).at(at++).str();
-                Entry e;
-                if (f.t == J::Obj && f[L"files"].t == J::Arr) {
-                    auto set = std::make_shared<Bundle>();
-                    uint64_t size = 0;
-                    for (auto& x : f[L"files"].a) if (Entry k; file(x, k)) { size += k.size; set->files.push_back(std::move(k)); }
-                    if (set->files.empty()) continue;
-                    set->note = f[L"note"].str(); set->kind = f[L"kind"].str(); set->picture = f[L"picture"].str();
-                    e = set->files[0];
-                    e.size = size;
-                    e.label = f[L"label"].str(e.name);
-                    e.set = set;
-                } else if (!file(f, e)) continue;
-                if (!a.at(3).a.empty()) { if (groups.empty() || groups.back() != g) groups.push_back(g); e.group = (int)groups.size() - 1; }
-                v.push_back(std::move(e));
-            }
+            auto v = ReadItems(a.at(2), a.at(3), groups);
             if (!dual && i <= MID2 && !DockUp(i)) Do(L"dual");  // it can't be seen otherwise
             ShowFolder(p);
             ShowResults(p, S0(1), std::move(v), groups, a.at(4).b());
@@ -190,6 +230,7 @@ J Host(const wstring& op, const J& a) {
     else if (op == L"search.hint") { searchHint = S0(0); InvalidateRect(wnd, nullptr, FALSE); }
     else if (op == L"reg.status") statusCbs.push_back({ a.at(1).i(), a.at(2).i() });
     else if (op == L"status.now") { for (auto& c : statusCache) c.second.at = 0; InvalidateRect(wnd, nullptr, FALSE); }
+    else if (op == L"pickfolder") { wstring s = S0(0); if (testMode) return testAnswer; return PickFolder(s) ? J(s) : J(L""); }
     else if (op == L"watch") WatchFolders(S0(0), a.at(1).list(), a.at(2).i());
     else if (op == L"showing") return J(testMode || (IsWindowVisible(wnd) && !IsIconic(wnd)) || FramesUp());
     else if (op == L"marks") {
@@ -640,7 +681,7 @@ J Host(const wstring& op, const J& a) {
         else if (S0(1) == L"tick") { vector<int> n; for (int i = 0; i < (int)v->r.size(); i++) if (mine(v->r[i].id)) n.push_back(i); TellTicks(*front, *v, n, a.at(3).b()); }
         else if (!S0(1).empty()) TellView(*front, *v, S0(1).c_str(), ids, ids.empty() ? J() : J(ids[0]));
         J rows = J::Array();
-        for (auto& x : v->r) { J o; rows.push(o.set(L"id", x.id).set(L"text", x.text).set(L"side", x.side).set(L"kind", x.kind).set(L"tick", x.tick).set(L"sel", J(x.sel)).set(L"tags", ToJ(x.tags)).set(L"cells", [&] { J c = J::Array(); for (auto& y : x.cells) c.push(y.first); return c; }())); }
+        for (auto& x : v->r) { J o; rows.push(o.set(L"id", x.id).set(L"text", x.text).set(L"side", x.side).set(L"kind", x.kind).set(L"tick", x.tick).set(L"indent", x.indent).set(L"fold", x.fold).set(L"sel", J(x.sel)).set(L"tags", ToJ(x.tags)).set(L"cells", [&] { J c = J::Array(); for (auto& y : x.cells) c.push(y.first); return c; }())); }
         J r;
         return r.set(L"rows", rows).set(L"away", J(v->away)).set(L"empty", v->empty).set(L"pictures", (int)v->pics.size());
     }
@@ -781,7 +822,10 @@ J Host(const wstring& op, const J& a) {
 }
 void LoadAddons() {
     if (js && js->busy()) { reloadWanted = true; PostUI([] { if (reloadWanted) { reloadWanted = false; LoadAddons(); } }); return; }
+    addonsLeaving = true;
     while (!tools.empty()) CloseTool(tools.back()->id);
+    addonsLeaving = false;
+    ownLists.clear();
     marks.clear(); markRules.clear(); markSets.clear(); quicks.clear();
     for (auto& w : watches) w->gone = true;
     watches.clear();
@@ -806,6 +850,10 @@ void LoadAddons() {
         if (!ReadAll(Join(addonDir, n + L".js"), code)) continue;
         if (!js->Eval(L"(function (app) {" + W(code) + L"\n})(__make(" + Dump(J(n)) + L"));", n + L".js", err)) AddonError(n + L".js: " + err);
     }
+    // The lists of addons that are gone or turned off go with them.
+    vector<wstring> gone, on = AddonNames();
+    for (auto& p : P) for (auto& t : p.tabs) if (wstring n = t->owner.substr(0, t->owner.find(L'|')); !n.empty() && !ListOf(t->owner) && n != L"test" && (IsOff(n) || std::find(on.begin(), on.end(), n) == on.end())) gone.push_back(t->owner);
+    for (auto& k : gone) CloseList(k);
     Redraw();
     SyncSections();
     Fire(L"start");

@@ -484,7 +484,7 @@ void Do(const wstring& c) {
     else if (c == L"output") { if (int i = ConsoleDock(); i < 0) ShowConsole(); else if (i > MID2) HideDock(i); else { ShowFolder(P[i]); FocusHome(); } }
     else if (c == L"bottom") ToggleDock(BOTTOM);
     else if (c == L"shell") OpenShell();
-    else if (c == L"refresh") { g_cells.clear(); for (auto& q : P) { q.disk.at = 0; q.facts.path = L"?"; } Refresh(); InfoSync(true); }
+    else if (c == L"refresh") { g_cells.clear(); for (auto& q : P) { q.disk.at = 0; q.facts.path = L"?"; if (q.last() >= 0 && !q.t().owner.empty()) AskFill(q.t().owner, true); } Refresh(); InfoSync(true); }
     else if (c == L"up") { if (!t.path.empty()) Go(p, Parent(t.path)); }
     else if (c == L"back") Back(p);
     else if (c == L"forward") Back(p, true);

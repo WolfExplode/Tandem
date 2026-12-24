@@ -9,7 +9,7 @@ const pick = (t) => app.pane.select([t.path]), leafs = (l) => l.map(p => p.slice
   app.mkdir(TO); app.test('show', 1500, 900); app.pane.go(R); app.other.go(TO); await until(() => !state().loading && T().length > 4);
   const plain = T().length;
   await step('grouping', async () => {
-    app.test('command', 'Assets: materials, models and HDRIs'); ok('the view opens', await until(() => app.pane.title === 'Assets in Assets'), app.pane.title);
+    app.test('command', 'Show this folder as assets'); ok('the view opens', await until(() => app.pane.title === 'Assets in Assets'), app.pane.title);
     ok('headings', state().heads.join() === 'Materials=6,Models=2,HDRIs=1,Projects=2,Images=3', state().heads);
     const b = tile('Bricks076'); ok('both sizes and the preview are one material', b && b.files.length === 9 && /1K, 2K/.test(b.note), b);
     ok('a name inside a name', tile('Rusty_Metal') && tile('Rusty_Metal').files.length === 4, short()); ok('the workflow at the end is not a map', tile('TilesFish') && tile('TilesFish').files.length === 2, short());
@@ -52,7 +52,7 @@ const pick = (t) => app.pane.select([t.path]), leafs = (l) => l.map(p => p.slice
   await step('leaving', async () => {
     pick(tile('Bricks076')); app.test('item', 'Show its files'); ok('its files open in a new tab', await until(() => app.pane.path === R + '\\Bricks' && app.pane.paths.length === 9), [app.pane.path, app.pane.paths]);
     app.act('closetab'); ok('and the assets are still there', await until(() => app.pane.title === 'Assets in Assets'), app.pane.title);
-    app.test('command', 'Assets: materials, models and HDRIs'); ok('the same key goes back to the folder', await until(() => !app.pane.title && T().length === plain), [app.pane.title, T().length]);
+    app.test('command', 'Show this folder as assets'); ok('the same command goes back to the folder', await until(() => !app.pane.title && T().length === plain), [app.pane.title, T().length]);
   });
   lines.push(bad ? bad + ' FAILED' : 'ALL PASSED'); app.writeText(OUT + '\\assets.txt', lines.join('\n')); app.test('quit');
 })();

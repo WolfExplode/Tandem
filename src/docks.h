@@ -12,6 +12,7 @@ struct ViewRow {
     vector<std::pair<wstring, COLORREF>> cells;  // columns at the right, in line with those of the other rows
     COLORREF color = CLR_INVALID, sideColor = CLR_INVALID;
     int tick = -1, a = 0, b = 0, m0 = 0, m1 = 0;  // tick: -1 none, 0 off, 1 on, 2 some of it. a and b are line numbers
+    int indent = 0, fold = -1;  // fold: -1 no room for an arrow, 0 closed, 1 open, 2 nothing to fold
     bool head = false, bold = false, faint = false, sel = false;
 };
 struct PanelView {
@@ -260,6 +261,7 @@ void MoveTabs(int from, vector<int> which, int dest, int to = -1, int group = 0)
         if (from != dest) t->group = 0;
         if (group) t->group = group;
         t->picked = t->pickFrom = false;
+        if (!t->owner.empty()) KeepHome(t->owner, dest);
         if (!t->isApp()) folder = true; else if (t->app != L"|program") KeepHome(t->app, dest);  // new programs still open where they always do
         b.tabs.insert(b.tabs.begin() + at++, std::move(t));
     }

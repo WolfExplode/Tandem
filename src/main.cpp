@@ -13,6 +13,12 @@ enum class Flat { Off, Grouped, Mixed, Files };
 struct Head { int y; int group; int count; };
 struct Spot { Flat flat = Flat::Off; int scroll = 0; wstring focus; };  // how a folder was left, for coming back to it
 struct TabGroup { int id; wstring name; COLORREF color; bool shut = false; int was = 0; };
+// Which part of an addon's list is on show: every word, one of the kinds, and somewhere below the folder. Empty parts let everything through.
+struct Sift { vector<wstring> words; std::set<wstring> kinds; wstring under; bool any() const { return !words.empty() || !kinds.empty() || !under.empty(); } };
+// A list that an addon keeps in a tab of its own, such as the assets of the library. "key" is the addon and its name for it.
+struct OwnList { wstring key, icon, empty; int fill = 0; };
+vector<OwnList> ownLists;
+OwnList* ListOf(const wstring& key) { for (auto& l : ownLists) if (l.key == key) return &l; return nullptr; }
 // A tab shows a folder or an app.
 struct Tab {
     wstring app;                  // which app it is for, as its addon and title. "" = a folder
@@ -20,6 +26,10 @@ struct Tab {
     uint64_t used = 0;            // goes up each time a tab comes into view
     bool raised = false;          // its dock came up for it, and goes again with it
     bool isApp() const { return !app.empty(); }
+    wstring owner;                // the addon's list it is for, "" otherwise. Such a tab stays with that list: folders open beside it
+    Sift sift;
+    bool prune = false;           // files may have gone, so its list is to be checked
+    bool plain() const { return app.empty() && owner.empty(); }  // shows folders, and is what addons see as a tab
     wstring path;                 // "" = drive list
     wstring results;              // title of a result list, "" when showing a folder
     vector<wstring> back, fwd;
@@ -209,6 +219,7 @@ wstring Full(const Tab& t, const Entry& e) { return At(t.path, e); }
 bool IsDrives(const Tab& t) { return t.path.empty() && t.results.empty(); }
 bool DriveTiles(const Tab& t) { return IsDrives(t) && t.thumbs; }
 wstring AppTitle(const Tab& t);
+wstring ListIcon(const Tab& t) { auto* l = ListOf(t.owner); return l && !l->icon.empty() ? l->icon : t.visits ? L"\uE81C" : t.bin ? L"\uE74D" : L"\uE721"; }
 wstring Title(const Tab& t) { return t.isApp() ? AppTitle(t) : !t.results.empty() ? t.results : !t.name.empty() ? t.name : t.path.empty() ? L"This PC" : Leaf(t.path); }
 void Fire(const wchar_t* ev, J arg = J(), J more = J()) {
     if (!js) return;
@@ -267,19 +278,33 @@ bool Matches(const wstring& name, wstring f) {
     }
     return hit != no;
 }
+bool Passes(const Sift& s, const Entry& e) {
+    if (!s.kinds.empty() && !s.kinds.count(e.set ? e.set->kind : L"")) return false;
+    if (!s.under.empty()) { size_t n = s.under.size(); if (e.dir.size() < n || (e.dir.size() > n && e.dir[n] != L'\\') || _wcsnicmp(e.dir.c_str(), s.under.c_str(), n)) return false; }
+    if (s.words.empty()) return true;
+    wstring one;
+    if (e.set && e.set->words.empty()) {  // what it can be found by; kept, as every key typed asks again
+        wstring w = e.label + L"\n" + e.set->note + L"\n" + Leaf(e.dir) + L"\n" + Leaf(Parent(e.dir));
+        for (auto& f : e.set->files) w += L"\n" + f.name;
+        e.set->words = Lower(w);
+    }
+    const wstring& in = e.set ? e.set->words : one = Lower(e.name);
+    return std::all_of(s.words.begin(), s.words.end(), [&](auto& w) { return in.find(w) != wstring::npos; });
+}
 void Arrange(Pane& p) {
     Tab& t = p.t();
     RECT r;
     GetClientRect(p.list, &r);
     t.vis.clear(); t.pos.clear(); t.heads.clear(); t.filtered = 0;
     wstring f = Lower(t.filter);
-    bool g = HasGroups(t);
+    bool g = HasGroups(t), sift = t.sift.any();
     int w = std::max<int>(r.right - BarW(), 1), cw = ItemW(t), y = 0, col = 0, last = -1;
     t.cols = Grid(t) ? std::max(1, w / cw) : 1;
     bool shut = false;
     int rh = ItemH(t);
     for (int i = 0; i < (int)t.items.size(); i++) {
         Entry& e = t.items[i];
+        if (sift && !Passes(t.sift, e)) { e.sel = false; continue; }
         if (!f.empty() && !Matches(t.visits ? Full(t, e) : e.set ? e.label + L" " + e.name : e.shown(), f)) { e.sel = false; t.filtered++; continue; }
         if (g && e.group != last) {
             if (col) { y += rh; col = 0; }
@@ -747,7 +772,7 @@ void PaintList(Pane& p, HDC dc, RECT rc) {
     }
     if (t.vis.empty() && !t.loading) {
         RECT m{ S(20), S(30), rc.right - S(20), S(80) };
-        Text(dc, !t.error.empty() ? t.error : !t.filter.empty() ? L"Nothing here matches \"" + t.filter + L"\"" : t.bin ? L"The Recycle Bin is empty" : !t.results.empty() ? L"No results" : L"This folder is empty", m, fUi, t.error.empty() ? C::dim : C::warn, DT_CENTER | DT_WORDBREAK);
+        Text(dc, !t.error.empty() ? t.error : !t.filter.empty() ? L"Nothing here matches \"" + t.filter + L"\"" : t.bin ? L"The Recycle Bin is empty" : !t.owner.empty() && t.items.empty() && ListOf(t.owner) && !ListOf(t.owner)->empty.empty() ? ListOf(t.owner)->empty : !t.owner.empty() ? L"Nothing matches" : !t.results.empty() ? L"No results" : L"This folder is empty", m, fUi, t.error.empty() ? C::dim : C::warn, DT_CENTER | DT_WORDBREAK);
     } else if (t.loading && t.vis.empty()) Text(dc, t.flat == Flat::Off ? L"Reading\u2026" : L"Reading every folder\u2026  Esc stops", { 0, S(30), rc.right, S(60) }, fUi, C::dim, DT_CENTER | DT_SINGLELINE);
     if (p.band) {
         RECT b{ std::min(p.down.x, p.bandEnd.x), std::min(p.down.y, p.bandEnd.y) - t.scroll, std::max(p.down.x, p.bandEnd.x), std::max(p.down.y, p.bandEnd.y) - t.scroll };
@@ -898,6 +923,7 @@ template <class F> void Buffered(HWND h, HDC dc, F f) {
     DeleteDC(m);
 }
 #include "docks.h"
+#include "lists.h"
 bool Elevated();
 #include "console.h"
 void PaintBars(HDC dc, RECT rc);
@@ -937,7 +963,7 @@ void PaintMain(HDC dc, RECT rc) {
         mini(L"\uE72B", L"Back (Alt+Left). Hold or right-click for the list.", !t.back.empty(), [pi](bool) { Back(P[pi]); }, -1, [pi](POINT q) { HistoryMenu(P[pi], false, q); });
         mini(L"\uE72A", L"Forward (Alt+Right). Hold or right-click for the list.", !t.fwd.empty(), [pi](bool) { Back(P[pi], true); }, -1, [pi](POINT q) { HistoryMenu(P[pi], true, q); });
         mini(L"\uE74A", L"Up (Backspace)", !t.path.empty(), [pi](bool) { Go(P[pi], Parent(P[pi].t().path)); }, -1, nullptr, [pi](POINT q) { PlaceMenu(pi, Parent(P[pi].t().path), q); });
-        mini(L"\uE72C", L"Refresh (F5)", true, [pi](bool) { Load(P[pi], P[pi].t()); }, -1, nullptr, [pi](POINT q) { PathMenu(pi, q); });
+        mini(L"\uE72C", L"Refresh (F5)", true, [pi](bool) { Reread(P[pi]); }, -1, nullptr, [pi](POINT q) { PathMenu(pi, q); });
         int rx = p.pathR.right - S(29);
         if (pi <= MID2) {
             mini(L"\uE711", L"Close this pane", pair, [pi](bool) { Use(1 - pi); Do(L"dual"); }, rx, nullptr, SplitMenu);
@@ -947,7 +973,7 @@ void PaintMain(HDC dc, RECT rc) {
         RECT box{ px + S(4), p.pathR.top + S(3), pi <= MID2 ? rx - S(59) : p.pathR.right - S(4), p.pathR.bottom - S(3) }, places{ box.right - S(24), box.top + 1, box.right - 1, box.bottom - 1 };
         Round(dc, box, S(5), on ? C::bg : C::field, edMode == Ed::Path && edPane == pi ? C::accent : isHot(box) ? C::dim : C::line);
         if (t.results.empty()) ImageList_Draw(SmallIcons(), PathIcon(t.path), dc, box.left + S(6), box.top + (Height(box) - S(16)) / 2, ILD_TRANSPARENT);
-        else Text(dc, t.visits ? L"\uE81C" : t.bin ? L"\uE74D" : L"\uE721", { box.left + S(6), box.top, box.left + S(26), box.bottom }, fGlyph, C::accent);
+        else Text(dc, ListIcon(t), { box.left + S(6), box.top, box.left + S(26), box.bottom }, fGlyph, C::accent);
         RECT crumbs{ box.left + S(26), box.top + 1, box.right - S(26), box.bottom - 1 };
         if (isHot(places)) Round(dc, places, S(4), C::hot);
         Text(dc, L"\uE70D", places, fTiny, C::dim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1145,7 +1171,7 @@ void Moved(const Pairs& moves) {
         if (e.set) {
             auto now = std::make_shared<Bundle>(*e.set);
             bool any = false;
-            for (auto& f : now->files) if (auto i = to.find(Lower(Full(*tp, f))); i != to.end()) { if (SameText(now->picture, i->first)) now->picture = i->second; f.dir = Parent(i->second); f.name = Leaf(i->second); any = true; }
+            for (auto& f : now->files) if (auto i = to.find(Lower(Full(*tp, f))); i != to.end()) { if (SameText(now->picture, i->first)) now->picture = i->second; f.dir = Parent(i->second); f.name = Leaf(i->second); now->words.clear(); any = true; }
             if (auto i = to.find(Lower(now->picture)); i != to.end()) now->picture = i->second;
             if (any) { e.name = now->files[0].name; e.dir = now->files[0].dir; e.set = now; }
             continue;
