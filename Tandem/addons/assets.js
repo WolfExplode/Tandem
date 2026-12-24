@@ -252,7 +252,7 @@ app.share('texture sets', (dir, files) => groupFolder(dir, files, app.store.get(
   const m = read(a.name), maps = m ? mapsOf(a.files) : { color: { path: a.files[0].path, at: 0, invert: false } };
   return { name: m && m.base || a.name, files: a.files, maps, lone: true, plain: !m };
 }));
-const filesIn = (folder) => app.find({ dirs: folder, names: NAMES, kind: 'files', skip: SKIP, limit: 400000 });
+const filesIn = (folder) => app.find({ dirs: folder, names: NAMES, kind: 'files', skip: [SKIP].concat(app.store.get('skip', '').trim() || []).join(';'), limit: 400000 });
 const byOrder = (a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0;
 async function gather(files) {
   const pins = app.store.get('pins', {}), dirs = {}, together = {}, all = [];
@@ -328,10 +328,16 @@ app.menu({ label: 'Show as assets', group: 'Asset', when: (items) => items.lengt
 const kinds = (at) => {
   const hide = app.store.get('hide', []), i = app.choose(GROUPS.map(g => ({ label: g, on: hide.indexOf(g) < 0 })));
   if (i < 0) return;
-  const g = GROUPS[i];
+  showKind(GROUPS[i]);
+};
+function showKind(g) {
+  const hide = app.store.get('hide', []);
   app.store.set('hide', hide.indexOf(g) < 0 ? hide.concat(g) : hide.filter(x => x !== g));
   panes().filter(showing).forEach(p => put(p.path, true));
-};
+  if (!P) return;
+  if (kind === g) kind = '';
+  lay(true);
+}
 app.command({ title: 'Kinds of assets to show', group: 'Assets', run: kinds });
 app.status(path => {
   if (!panes().some(p => showing(p) && same(p.path, path))) return '';
@@ -347,7 +353,7 @@ const bare = (p) => p.replace(/\\+$/, ''), low = (p) => bare(p).toLowerCase(), w
 const folders = () => app.store.get('library', []), inLibrary = (p) => folders().some(f => same(f.path, p));  // [{ path, out: [folders left out, in lower case] }]
 const parts = {};  // by library folder: its files, the assets they make, and a sum that tells whether anything changed
 let like = null, looking = '', seer = null;  // like: what the assets are compared with, while they are
-let P = null, all = [], text = '', kind = '', under = '', reading = null, scanning = false, waiting = {}, tree = {};
+let S = null, P = null, all = [], text = '', kind = '', under = '', reading = null, scanning = false, waiting = {}, tree = {};
 const unfolded = {};
 app.store.get('unfolded', []).forEach(k => { unfolded[k] = true; });
 
@@ -428,7 +434,8 @@ async function regroup() {
 }
 // Puts everything in the Assets tab, which then shows only what is picked and searched for.
 function lay(keep) {
-  all = [].concat(...folders().map(f => (parts[f.path.toLowerCase()] || { all: [] }).all)).sort(byOrder);
+  const hide = app.store.get('hide', []);
+  all = [].concat(...folders().map(f => (parts[f.path.toLowerCase()] || { all: [] }).all)).filter(a => hide.indexOf(a.kind) < 0).sort(byOrder);
   if (list.isOpen && !like) list.fill(all.map(tileOf), all.map(a => a.kind), { keep });
   grow();
   sift();
@@ -473,6 +480,7 @@ function rows() {
   l.map(f => [natural(leaf(low(f.path))), f]).sort((a, b) => a[0] < b[0] ? -1 : 1).forEach(x => add(low(x[1].path), x[1].path, leaf(bare(x[1].path)) || x[1].path, 0, !app.exists(x[1].path)));
   P.view('places', { rows: r, pick: ['k:' + kind, 'f:' + under], empty: 'Add the folders where you keep textures, models and HDRIs. Their files stay where they are.' });
   P.look('add', { main: !l.length });
+  settingRows();
 }
 let found = 0;
 const say = () => { if (P) P.status(like ? (like.shown ? number(found) + ' closest' : '') + (looking || like.busy ? '  \u00b7  ' + (looking || 'searching') : '') : !all.length ? scanning ? 'Looking\u2026' : '' : (found === all.length ? number(all.length) + (all.length === 1 ? ' asset' : ' assets') : number(found) + ' of ' + number(all.length)) + (scanning ? '  \u00b7  updating' : '') + (looking ? '  \u00b7  ' + looking : '')); };
@@ -526,16 +534,77 @@ function dropFolder(key) {
   save();
 }
 const keepFolds = () => app.store.set('unfolded', Object.keys(unfolded));
+function bringBack(path, key) {  // one folder that was left out, or all of them
+  const l = folders();
+  l.forEach(x => { if (x.path === path) x.out = key ? x.out.filter(o => o !== key) : []; });
+  app.store.set('library', l);
+  rows();
+  return scan(path);
+}
 function folderMenu(key) {
   const f = folders().filter(x => low(x.path) === key)[0], path = f ? f.path : tree[key] && tree[key].path;
   if (!path) return;
   const on = [['Open in a tab', () => app.pane.go(path, { newTab: true })]];
   if (f) on.push(['Look for changes now', () => scan(f.path)]);
-  if (f && (f.out || []).length) on.push(['Bring back what was left out (' + f.out.length + ')', () => { const l = folders(); l.forEach(x => { if (x.path === f.path) x.out = []; }); app.store.set('library', l); return scan(f.path); }]);
+  if (f && (f.out || []).length) on.push(['Bring back what was left out (' + f.out.length + ')', () => bringBack(f.path)]);
   on.push([f ? 'Remove from the library' : 'Leave out of the library', () => dropFolder(key)]);
   const i = app.choose(on.map(x => x[0]));
   if (i >= 0) return on[i][1]();
 }
+
+// ---------- its settings ----------
+const written = {};  // folders left out are kept in lower case; this finds how they are written
+function writtenAs(root, path) {
+  if (written[path]) return written[path];
+  let at = bare(root);
+  for (const n of path.slice(at.length + 1).split('\\')) { const d = app.exists(at) && app.list(at).filter(f => f.isDir && f.name.toLowerCase() === n)[0]; at += '\\' + (d ? d.name : n); }
+  return written[path] = at.slice(bare(root).length + 1);
+}
+let shown = '', typed = 0;
+function settingRows() {
+  if (!S) return;
+  const l = folders(), hide = app.store.get('hide', []), r = [{ cells: [{ type: 'label', value: 'Folders' }, { key: 'add', type: 'button', value: 'Add a folder', w: 120 }] }];
+  l.forEach((f, i) => {
+    r.push({ indent: 1, cells: [{ type: 'label', value: (leaf(bare(f.path)) || f.path) + (app.exists(f.path) ? '' : '  (not there)') + '  \u00b7  ' + parent(bare(f.path)), tip: f.path }, { key: 'out:' + i, type: 'button', value: 'Leave out\u2026', w: 100, tip: 'Pick a folder inside this one that the library should skip' }, { key: 'drop:' + i, type: 'button', value: 'Remove', w: 90, tip: 'Takes it out of the library. Its files are untouched' }] });
+    (f.out || []).forEach((o, k) => r.push({ indent: 2, faint: true, cells: [{ type: 'label', value: 'without ' + writtenAs(f.path, o), tip: o }, { key: 'back:' + i + ':' + k, type: 'button', value: 'Bring back', w: 90 }] }));
+  });
+  r.push({ cells: [{ type: 'label', value: 'Leave out every folder named', w: 190 }, { key: 'skip', value: app.store.get('skip', ''), hint: 'Such as: backup; old*', tip: 'Names with ; between them. * stands for anything' }] });
+  r.push({ cells: [{ type: 'label', value: 'Show' }] });
+  GROUPS.forEach(g => r.push({ indent: 1, cells: [{ key: 'kind:' + g, type: 'check', value: hide.indexOf(g) < 0, w: 16 }, { type: 'label', value: g }] }));
+  const now = JSON.stringify([l, hide]);
+  if (now === shown) return;  // what is being typed stays as it is
+  shown = now;
+  S.rows(r);
+}
+async function skipNames(names) {
+  const mine = ++typed;
+  await app.sleep(800);
+  if (mine !== typed || names.trim() === app.store.get('skip', '')) return;
+  app.store.set('skip', names.trim());
+  return scan();
+}
+function set(key, value) {
+  const [what, i, k] = key.split(':'), f = folders()[+i];
+  if (what === 'add') { const p = app.pickFolder(app.pane.path); if (p) return addFolder(p); }
+  if (what === 'skip') return skipNames(value);
+  if (what === 'kind') return showKind(i);
+  if (what === 'drop') return dropFolder(low(f.path));
+  if (what === 'back') return bringBack(f.path, f.out[+k]);
+  if (what === 'out') {
+    const p = app.pickFolder(f.path), key = p && low(p);
+    if (!p) return;
+    if (key === low(f.path) || !within(key, low(f.path))) return app.toast('Pick a folder inside ' + leaf(bare(f.path)));
+    return dropFolder(key);
+  }
+}
+function openSettings() {
+  if (!P) openLibrary();
+  if (S) return S.front();
+  shown = '';
+  S = app.panel({ title: 'Library settings', dock: 'middle', icon: '\uE713', rows: [], cell: set, close: () => { S = null; } });
+  settingRows();
+}
+app.command({ title: 'Settings of the library', group: 'Assets', run: openSettings });  // named unlike the panel, which so stays closed after a restart
 
 // ---------- its panel ----------
 const show1st = () => { if (!list.seen) list.open(true); };
@@ -546,11 +615,12 @@ function openLibrary() {
   P = app.panel({
     title: 'Library', dock: 'left', icon: ICON, height: 420,
     views: [{ key: 'places', many: false }],
-    fields: [{ key: 'again', type: 'button', at: 'right', value: '\uE72C', plain: true }, { key: 'find', at: 'over:places', enter: true, hint: canDescribe() ? 'Search or describe assets' : 'Search assets' }, { key: 'add', type: 'button', at: 'under:places', value: 'Add a folder' }],
+    fields: [{ key: 'again', type: 'button', at: 'right', value: '\uE72C', plain: true }, { key: 'set', type: 'button', at: 'right', value: '\uE713', plain: true }, { key: 'find', at: 'over:places', enter: true, hint: canDescribe() ? 'Search or describe assets' : 'Search assets' }, { key: 'add', type: 'button', at: 'under:places', value: 'Add a folder' }],
     change: (v) => { if (v.find === text) return; text = v.find; show1st(); sift(); },
     cell: (key, value) => {
       if (key === 'find' && value === 'enter') return describe();
       if (key === 'again') return scan();
+      if (key === 'set') return openSettings();
       if (key === 'add') { const p = app.pickFolder(app.pane.path); if (p) return addFolder(p); }
     },
     view: (what, view, ids, more) => {
@@ -564,7 +634,7 @@ function openLibrary() {
       if (what === 'menu' && isFolder && v) return folderMenu(v);
       if (what === 'open' && isFolder && tree[v]) app.pane.go(tree[v].path, { newTab: true });
     },
-    close: () => { P = null; stopLooking(); like = null; all = []; tree = {}; kind = under = text = ''; reading = null; for (const k in parts) delete parts[k]; list.close(); follow(); }
+    close: () => { P = null; if (S) S.close(); stopLooking(); like = null; all = []; tree = {}; kind = under = text = ''; reading = null; for (const k in parts) delete parts[k]; list.close(); follow(); }
   });
   rows();
   const had = list.isOpen;

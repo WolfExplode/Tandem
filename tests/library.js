@@ -45,6 +45,17 @@ const pick = (...ids) => V('pick', ids), menu = async (id, entry) => { app.test(
     app.test('cell', 'again'); await app.sleep(700); ok('and stays out', names() === 'Brick,chair,sky', names());
     await menu('f:' + R.toLowerCase(), 'Bring back what was left out (1)'); ok('and brought back', await until(() => names() === 'Brick,Oak,Pine,chair,sky'), names());
   });
+  await step('settings', async () => {
+    const cell = (k) => app.test('cell', k), value = (k) => app.test('panelvalue', k), shut = () => { app.test('tools', 'close', 'Library settings'); };
+    cell('set'); ok('they open in a tab', await until(() => /Library settings/.test(here('middle'))), D().middle); await app.sleep(200); shot('settings-tab');
+    pick('k:'); await until(inList); app.test('tools', 'undock', 'Library settings'); await app.sleep(150); app.test('tools', 'dock', 'Library settings', 'bottom'); await until(() => value('skip') === ''); ok('with every kind on', value('kind:Images') === true, value('kind:Images'));
+    app.test('answer', R + '\\Textures\\Wood'); cell('out:0'); ok('a folder can be left out there', await until(() => names() === 'Brick,chair,sky'), names()); await app.sleep(200); shot('settings');
+    app.test('answer', 'C:\\'); cell('out:0'); await app.sleep(100); ok('only one inside', /Pick a folder inside/.test(toast()), toast()); cell('back:0:0'); ok('and brought back', await until(() => names() === 'Brick,Oak,Pine,chair,sky'), names());
+    app.test('fill', { skip: 'wood; nothing*' }); ok('folders with a name are left out everywhere', await until(() => names() === 'Brick,chair,sky'), names()); app.test('fill', { skip: '' }); ok('until it is taken away', await until(() => names() === 'Brick,Oak,Pine,chair,sky'), names());
+    cell('kind:Models'); ok('a kind can be hidden', await until(() => names() === 'Brick,Oak,Pine,sky'), names()); cell('kind:Models'); ok('and shown', await until(() => names() === 'Brick,Oak,Pine,chair,sky'), names());
+    app.test('answer', ''); shut(); app.test('tools', 'show', 'Library'); await app.sleep(200); ok('closing them leaves the library', JSON.stringify(D()).indexOf('Library settings') < 0 && row('k:').side === '5', V());
+    cell('set'); await until(() => /settings/.test(JSON.stringify(D()))); app.test('tools', 'show', 'Library'); app.test('command', 'Library'); if (D().left.up) app.test('command', 'Library'); ok('they close with it', await until(() => !D().left.up && JSON.stringify(D()).indexOf('Library settings') < 0), D()); app.test('command', 'Library'); await until(() => names() === 'Brick,Oak,Pine,chair,sky');
+  });
   await step('its order', async () => {
     app.pane.view = 'sort:-Name'; await until(() => !app.test('state', 9).heads.length); ok('it can be sorted', app.pane.items[0].label === 'sky', app.pane.items.map(i => i.label)); app.test('cell', 'again'); await app.sleep(500);
     await app.copyAs([[R + '\\Textures\\Wood\\Oak_2K_Color.png', R + '\\tree.png']]); await until(() => /tree/.test(names()), 9000); await app.sleep(300); ok('which new files keep', app.pane.items[0].label === 'tree', app.pane.items.map(i => i.label)); await app.trash([R + '\\tree.png']); await until(() => !/tree/.test(names()), 9000); app.pane.view = 'sort:Name';
