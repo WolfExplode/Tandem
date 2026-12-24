@@ -345,6 +345,7 @@ const list = app.listTab({ key: 'library', title: 'Assets', icon: ICON, empty: '
 const bare = (p) => p.replace(/\\+$/, ''), low = (p) => bare(p).toLowerCase(), within = (p, dir) => p === dir || p.indexOf(dir + '\\') === 0;  // both in lower case
 const folders = () => app.store.get('library', []), inLibrary = (p) => folders().some(f => same(f.path, p));  // [{ path, out: [folders left out, in lower case] }]
 const parts = {};  // by library folder: its files, the assets they make, and a sum that tells whether anything changed
+let like = null, looking = '', seer = null;  // like: what the assets are compared with, while they are
 let P = null, all = [], text = '', kind = '', under = '', reading = null, scanning = false, waiting = {}, tree = {};
 const unfolded = {};
 app.store.get('unfolded', []).forEach(k => { unfolded[k] = true; });
@@ -415,7 +416,7 @@ async function regroup() {
 // Puts everything in the Assets tab, which then shows only what is picked and searched for.
 function lay(keep) {
   all = [].concat(...folders().map(f => (parts[f.path.toLowerCase()] || { all: [] }).all)).sort(byOrder);
-  if (list.isOpen) list.fill(all.map(tileOf), all.map(a => a.kind), { keep });
+  if (list.isOpen && !like) list.fill(all.map(tileOf), all.map(a => a.kind), { keep });
   grow();
   sift();
 }
@@ -443,7 +444,8 @@ const count = (n, k) => n ? n[k || 'all'] || 0 : 0;
 const natural = (k) => k.replace(/\d+/g, d => ('00000000' + d).slice(-Math.max(8, d.length)));
 function rows() {
   if (!P) return;
-  const l = folders(), r = [], total = (k) => l.reduce((n, f) => n + count(tree[low(f.path)], k), 0), here = (k) => under ? count(tree[under], k) : total(k);
+  const l = folders(), r = like ? [{ id: 'x:', text: (like.words ? '' : 'Looks like ') + like.name, icon: '\uE721', side: 'clear', bold: true }] : [], total = (k) => l.reduce((n, f) => n + count(tree[low(f.path)], k), 0), here = (k) => under ? count(tree[under], k) : total(k);
+  if (l.length && text.trim() && canDescribe()) r.push({ id: 'd:', text: 'Find by description', icon: '\uE8F2', side: 'Enter' });
   if (l.length) {
     r.push({ id: 'k:', text: 'All assets', icon: '\uE71D', side: number(here('')) });
     GROUPS.forEach(g => { if (total(g)) r.push({ id: 'k:' + g, text: g, icon: KIND_ICONS[g], side: number(here(g)), faint: !here(g) }); });
@@ -460,8 +462,16 @@ function rows() {
   P.look('add', { main: !l.length });
 }
 let found = 0;
-const say = () => { if (P) P.status(!all.length ? scanning ? 'Looking\u2026' : '' : (found === all.length ? number(all.length) + (all.length === 1 ? ' asset' : ' assets') : number(found) + ' of ' + number(all.length)) + (scanning ? '  \u00b7  updating' : '')); };
+const say = () => { if (P) P.status(like ? (like.shown ? number(found) + ' closest' : '') + (looking || like.busy ? '  \u00b7  ' + (looking || 'searching') : '') : !all.length ? scanning ? 'Looking\u2026' : '' : (found === all.length ? number(all.length) + (all.length === 1 ? ' asset' : ' assets') : number(found) + ' of ' + number(all.length)) + (scanning ? '  \u00b7  updating' : '') + (looking ? '  \u00b7  ' + looking : '')); };
 function sift() {
+  if (like) {
+    const near = nearest();
+    list.fill(near.map(tileOf), [], { keep: like.shown });
+    like.shown = near.length > 0;
+    found = list.sift({ text });
+    say();
+    return rows();
+  }
   found = list.sift({ text, kinds: kind ? [ONE[kind]] : [], under: under && tree[under] ? tree[under].path : '' });
   say();
   rows();
@@ -523,22 +533,25 @@ function openLibrary() {
   P = app.panel({
     title: 'Library', dock: 'left', icon: ICON, height: 420,
     views: [{ key: 'places', many: false }],
-    fields: [{ key: 'again', type: 'button', at: 'right', value: '\uE72C', plain: true }, { key: 'find', at: 'over:places', hint: 'Search assets' }, { key: 'add', type: 'button', at: 'under:places', value: 'Add a folder' }],
+    fields: [{ key: 'again', type: 'button', at: 'right', value: '\uE72C', plain: true }, { key: 'find', at: 'over:places', enter: true, hint: canDescribe() ? 'Search or describe assets' : 'Search assets' }, { key: 'add', type: 'button', at: 'under:places', value: 'Add a folder' }],
     change: (v) => { if (v.find === text) return; text = v.find; show1st(); sift(); },
-    cell: (key) => {
+    cell: (key, value) => {
+      if (key === 'find' && value === 'enter') return describe();
       if (key === 'again') return scan();
       if (key === 'add') { const p = app.pickFolder(app.pane.path); if (p) return addFolder(p); }
     },
     view: (what, view, ids, more) => {
       const id = what === 'pick' || what === 'menu' ? more : ids[0];
       if (!id) return;
+      if (id === 'x:') { if (what === 'pick') { like = null; lay(false); } return; }
+      if (id === 'd:') { if (what === 'pick') return describe(); return; }
       const v = id.slice(2), isFolder = id[0] === 'f';
       if (what === 'fold') { if (more) unfolded[v] = true; else delete unfolded[v]; keepFolds(); return rows(); }
       if (what === 'pick') { if (isFolder) under = v; else kind = v; show1st(); return sift(); }
       if (what === 'menu' && isFolder && v) return folderMenu(v);
       if (what === 'open' && isFolder && tree[v]) app.pane.go(tree[v].path, { newTab: true });
     },
-    close: () => { P = null; all = []; tree = {}; kind = under = text = ''; reading = null; for (const k in parts) delete parts[k]; list.close(); follow(); }
+    close: () => { P = null; stopLooking(); like = null; all = []; tree = {}; kind = under = text = ''; reading = null; for (const k in parts) delete parts[k]; list.close(); follow(); }
   });
   rows();
   const had = list.isOpen;
@@ -550,6 +563,91 @@ function openLibrary() {
 app.command({ title: 'Library', key: 'Ctrl+Shift+E', group: 'Assets', run: openLibrary });
 app.menu({ label: 'Add to the library', group: 'Asset', when: (items) => items.length > 0 && items.every(i => i.isDir) && items.some(i => !inLibrary(i.path)), run: async (items) => { for (const i of items) await addFolder(i.path); } });
 app.on('start', async () => { await app.sleep(1500); if (list.isOpen && !P) openLibrary(); });  // the tab never stays without its panel, such as when addons are loaded again
+
+// ---------- finding look-alikes ----------
+// Done by the look command of czkawka, a model that sees what is in a picture. It keeps what the pictures of the library look like, so
+// that only new ones take time. The folder "look" beside Tandem holds the program and its model; the README says how to get them.
+const LOOK = app.env('TANDEM_LOOK') || app.dataFolder.replace(/\\[^\\]+\\?$/, '') + '\\look', SEER = LOOK + '\\czkawka_cli.exe', MODEL = LOOK + '\\picture.onnx', SEEN = app.dataFolder + '\\look.bin';
+const canLook = () => app.exists(SEER) && app.exists(MODEL), canDescribe = () => canLook() && app.exists(LOOK + '\\words.onnx') && app.exists(LOOK + '\\words.txt');
+// The picture that shows best what an asset looks like. For a material that is its color: previews made in the same scene look alike
+// whatever is in them.
+const lookOf = (a) => { const m = a.kind === 'Materials' ? mapsOf(a.files) : {}; return m.color ? m.color.path : a.picture || (a.kind === 'HDRIs' ? a.files[a.files.length - 1].path : a.files[0].path); };
+const CLOSEST = 300;
+function nearest() {
+  const r = [];
+  for (const a of all) { const n = like.order[lookOf(a).toLowerCase()]; if (n !== undefined && (!kind || a.kind === kind) && (!under || within(a.files[0].path.toLowerCase(), under))) r.push([n, a]); }
+  return r.sort((a, b) => a[0] - b[0]).slice(0, CLOSEST).map(x => x[1]);
+}
+// Looks at the pictures that are new, and tells whether there were any. Searches wait for the same look instead of starting over.
+function lookNew() {
+  if (seer) return seer.done;
+  const me = seer = { pid: 0 };
+  me.done = (async () => {
+    const known = {}, wanted = [], file = app.dataFolder + '\\look.txt';
+    all.forEach(a => { const p = lookOf(a); if (!known[p]) { known[p] = true; wanted.push(p); } });
+    app.writeText(file, wanted.join('\n'));
+    let heard = '';
+    const r = await app.run([SEER, 'look', 'index', '-m', MODEL, '-i', SEEN, '-l', file], { show: 'hidden', title: 'Library', heard: (t) => {
+      heard = (heard + t).slice(-400);
+      const id = /pid\t(\d+)/.exec(heard), at = heard.match(/progress\t\d+\t\d+(?=\r?\n)/g);
+      if (id && !me.pid) { me.pid = +id[1]; if (seer !== me) end(me); }
+      if (!at || seer !== me) return;
+      const n = at[at.length - 1].split('\t');
+      looking = 'looking at new pictures, ' + number(n[1]) + ' of ' + number(n[2]);
+      say();
+    } });
+    if (seer !== me) return false;  // stopped
+    seer = null; looking = '';
+    say();
+    const done = /done\t(\d+)\t(\d+)\t(\d+)\t(\d+)/.exec(r.output);
+    if (!done) throw new Error(r.output.trim().split('\n').pop() || 'It could not look at the pictures');
+    return +done[1] > 0 || +done[3] > 0;
+  })();
+  return me.done;
+}
+const end = (s) => { if (s.pid) app.exec(['taskkill', '/f', '/pid', s.pid]); };
+function stopLooking() { const s = seer; seer = null; looking = ''; if (s) end(s); }
+async function askLook(what) {  // ['-p', path of a picture] or ['-w', description]
+  const r = await app.exec([SEER, 'look', 'find', '-m', MODEL, '-i', SEEN, '-n', '100000'].concat(what)), order = {};
+  if (r.code) throw new Error(r.error.trim().split('\n').pop() || 'The search stopped');
+  r.output.split('\n').forEach((l, i) => { const m = /^-?\d\.\d+\t(.+?)\r?$/.exec(l); if (m) order[m[1].toLowerCase()] = i; });
+  return order;
+}
+async function findLike(what, name) {
+  if (!folders().length) return app.toast('Add a folder to the library first');
+  if (!P) openLibrary(); else { P.front(); show1st(); }
+  const mine = like = { name, order: {}, shown: false, words: what[0] === '-w', busy: true }, still = () => P && like === mine;
+  text = kind = under = '';
+  P.set('find', '');
+  sift();
+  try {
+    for (let i = 0; i < 600 && (reading || !all.length); i++) { await app.sleep(50); if (!still()) return; }
+    const show = async () => { const order = await askLook(what); if (still()) { mine.order = order; sift(); } };
+    if (app.exists(SEEN)) await show();  // what is known already comes at once
+    if (!still()) return;
+    mine.busy = !mine.shown;
+    say();
+    const fresh = await lookNew();
+    if (still() && (fresh || !mine.shown)) await show();
+  } catch (e) { if (still()) app.toast(String(e && e.message || e)); }
+  if (still()) { mine.busy = false; say(); }
+}
+// What is typed in the search box, as a description instead of words in the names
+function describe() {
+  const s = String(P && P.values.find || '').trim();
+  if (s && canDescribe()) return findLike(['-w', s], '\u201c' + s + '\u201d');
+}
+// What is selected, as { path of its picture, name }: a tile, or any picture, model or project in a folder
+function toFind() {
+  const t = tiles(), l = t.length ? t.length === 1 ? t[0].files : [] : app.pane.selected.filter(x => !x.isDir).map(x => x.path);
+  if (!l.length || (!t.length && l.length > 1) || !KIND[extOf(l[0])]) return null;
+  if (!t.length) return { path: l[0], name: leaf(l[0]) };
+  const a = groupFolder(parent(l[0]), l.map(p => ({ path: p, name: leaf(p) })))[0];
+  return a && { path: lookOf(a), name: t[0].label || a.name };
+}
+const findSelected = () => { const f = toFind(); return f ? findLike(['-p', f.path], f.name) : app.toast('Select a picture or an asset first'); };
+app.menu({ label: 'Find look-alikes', group: 'Asset', when: () => !!toFind() && canLook(), run: findSelected });
+app.command({ title: 'Find look-alikes in the library', group: 'Assets', run: () => canLook() ? findSelected() : app.toast('This needs czkawka and its model in ' + LOOK) });
 
 // ---------- one asset ----------
 // Its files, in a new tab of their folder.

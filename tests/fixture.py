@@ -102,6 +102,19 @@ box = 'mtllib %s.mtl\n' + ''.join(f'v {x} {y} {z}\n' for x in (-1, 1) for y in (
 for n, m, more in ('crate', 'M_Crate', ''), ('barrel', 'other', 'map_Kd C:/gone/barrel wood.png\n'), ('plain', 'nothing', ''):
     put(f'View/{n}.obj', (box % (n, m)).encode()); put(f'View/{n}.mtl', f'newmtl {m}\nKd 0.8 0.8 0.8\n{more}'.encode())
 put('View/textures/Crate_BaseColor.png', tone(30, 170, 50)); put('View/textures/Crate_Roughness.png', tone(200, 200, 200)); put('View/textures/Crate_Normal_DirectX.png', tone(128, 128, 255)); put('View/textures/barrel wood.png', tone(190, 40, 30)); put('View/zz.txt', b'text')
+# Three kinds of patterns, each in a few colors, to be told apart by their look
+from PIL import ImageDraw
+def drawn(kind, c, n):
+    im = Image.new('RGB', (256, 256), (225, 220, 210)); d = ImageDraw.Draw(im)
+    for i in range(0, 256, 32):
+        for j in range(0, 256, 32):
+            if kind == 'dots': d.ellipse((i + 4 + n, j + 4, i + 24 + n, j + 24), fill=c)
+            elif kind == 'stripes': d.rectangle((i + n, 0, i + 12 + n, 256), fill=c)
+            else: d.line((i, j, 256 - j, 256 - i + n * 9), fill=c, width=2)
+    b = io.BytesIO(); im.save(b, 'png'); return b.getvalue()
+for k in ('dots', 'stripes', 'lines'):
+    for n, c in enumerate(((170, 40, 40), (40, 90, 170), (50, 130, 60))): put(f'Alike/{k[0]}/{"abc"[n]}{k}/thing {k} {n}.png', drawn(k, c, n * 2))
+put('Alike/m/Cloth_Color.png', drawn('stripes', (120, 60, 130), 5)); put('Alike/m/Cloth_Normal.png', tone(128, 128, 255)); put('Elsewhere/new.png', drawn('dots', (200, 140, 30), 3)); put('Elsewhere/notes.txt', b'text')
 put('Library/Models/chair.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'); put('Library/sky.hdr', b'#?RADIANCE\n')
 put('Assets/Decals/007/decal.blend', b'BLENDER'); put('Assets/.alg_meta/x_normal.png', b'-'); put('Assets/.alg_meta/x_basecolor.png', b'-')
 put('Assets/photo.jpg', tone(30, 120, 200)); put('Assets/readme.txt', b'no')

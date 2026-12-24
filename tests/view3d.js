@@ -14,7 +14,7 @@ const green = (m) => m[1] > m[0] + 40 && m[1] > m[2] + 40, red = (m) => m[0] > m
     await until(() => { app.pane.select(['crate.obj']); app.test('key', SPACE); return out().length; });
     await step('Space', async () => {
       ok('Space opens it in its own window', out().join() === '3D view', out());
-      let v = await looks(green); ok('textures with the name of the material', green(v.middle), v); await until(() => seen().fits); ok('it fills the window', seen().fits, seen());
+      await until(() => seen().w, 15000); let v = await looks(green); ok('textures with the name of the material', green(v.middle), v); await until(() => seen().fits); ok('it fills the window', seen().fits, seen());
       ok('the keyboard stays in the list', app.pane.selected.length === 1 && app.pane.focused.name === 'crate.obj', app.pane.paths); app.test('tools', 'snap', '3D view', OUT + '\\view3d-window.png');
       const was = seen().sum; app.test('view', 'model', 'drag', 60, 30); ok('dragging turns it', await until(() => seen().sum !== was), was);
       const now = seen().sum; app.test('view', 'model', 'wheel', 2); ok('the wheel comes closer', await until(() => seen().sum !== now), now);

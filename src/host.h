@@ -737,6 +737,7 @@ J Host(const wstring& op, const J& a) {
     }
     else if (testMode && op == L"test.pick") { if (a.at(0).t == J::Str) testPickName = S0(0); else testPick = a.at(0).i(); }
     else if (testMode && op == L"test.answer") testAnswer = S0(0);  // what the next question is answered with
+    else if (testMode && op == L"test.enter") { if (front) for (auto& f : front->f) if (f.key == S0(0)) { SetFocus(f.h); SendMessageW(front->h, WM_COMMAND, IDOK, 0); } }  // Enter in a box
     else if (testMode && op == L"test.cell") { if (js && front) js->Call(front->cell, J::Array().push(a.at(0)).push(J())); }
     else if (testMode && op == L"test.panelvalue") { if (front) for (auto& c : front->rw.c) if (c.key == S0(0)) return CellValue(c); }
     else if (testMode && op == L"test.press") { if (js && front) js->Call(front->press, J::Array().push(a.at(0).i()).push(PanelValues(*front))); }

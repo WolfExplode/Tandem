@@ -8,6 +8,7 @@ $env:SEVENZIP_KEY = 'HKCU\Software\TandemTests\7-Zip'  # instead of your own 7-Z
 python "$PSScriptRoot\fixture.py" $env:TANDEM_FIXTURE
 if ($LASTEXITCODE) { exit 1 }  # without the sample files the tests would run in whatever folder Tandem opens
 $temp = $env:TEMP, $env:TMP
+$env:TANDEM_LOOK = "$PSScriptRoot\..\Tandem\look"
 $env:TANDEM_VIEW3D = "$PSScriptRoot\..\Tandem\view3d.exe"  # beside Tandem, not beside the data of a test
 $env:TEMP = $env:TMP = "$work\temp"  # what the addons leave there goes with the rest
 # Each test has its own data folder, so they run side by side. The first eight never show a window.
@@ -15,7 +16,7 @@ $env:TEMP = $env:TMP = "$work\temp"  # what the addons leave there goes with the
 $exe = "$PSScriptRoot\..\Tandem\Tandem.exe"
 $jobs = @(
     foreach ($t in 'run', 'runaway', 'tools', 'meta', 'exif', 'bars', 'find', 'quicklook') { Start-Process $exe -PassThru -ArgumentList '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
-    foreach ($t in 'resize', 'look', 'look2', 'look3', 'look4', 'look5', 'look6', 'look7', 'tray', 'menus', 'projects', 'undock', 'docks', 'assets', 'library', 'pictures', 'view3d') { Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 55, "`"$exe`"", '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
+    foreach ($t in 'resize', 'look', 'look2', 'look3', 'look4', 'look5', 'look6', 'look7', 'tray', 'menus', 'projects', 'undock', 'docks', 'assets', 'library', 'pictures', 'view3d', 'alike') { Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 55, "`"$exe`"", '--test', "`"$PSScriptRoot\$t.js`"", '--data', "`"$work\data\$t`"" }
     # Starts from an older session, and restarts once.
     python "$PSScriptRoot\oldsession.py" $env:TANDEM_FIXTURE "$work\data\session"
     Start-Process python -PassThru -NoNewWindow -ArgumentList "`"$PSScriptRoot\hidden.py`"", 55, "`"$exe`"", '--test', "`"$PSScriptRoot\session.js`"", '--data', "`"$work\data\session`""
@@ -37,7 +38,7 @@ $env:TEMP, $env:TMP = $temp
 $jobs | Wait-Process -Timeout 90 -ErrorAction SilentlyContinue
 foreach ($j in $jobs) { if (-not $j.HasExited) { Write-Output "FAIL  didn't close: $((Get-CimInstance Win32_Process -Filter "ProcessId=$($j.Id)").CommandLine)"; $j.Kill() } }
 foreach ($i in 1..100) { if ((Test-Path "$work\out\update.txt") -and (Test-Path "$work\out\session.txt")) { break }; Start-Sleep -Milliseconds 200 }  # written by their second copies
-Get-Content "$work\out\result.txt", "$work\out\runaway.txt", "$work\out\tools.txt", "$work\out\meta.txt", "$work\out\exif.txt", "$work\out\bars.txt", "$work\out\console*.txt", "$work\out\find.txt", "$work\out\quicklook.txt", "$work\out\path.txt", "$work\out\tray.txt", "$work\out\menus.txt", "$work\out\projects.txt", "$work\out\undock.txt", "$work\out\docks.txt", "$work\out\session.txt", "$work\out\assets.txt", "$work\out\library.txt", "$work\out\pictures.txt", "$work\out\view3d.txt", "$work\out\apps.txt", "$work\out\git*.txt", "$work\out\update.txt"
+Get-Content "$work\out\result.txt", "$work\out\runaway.txt", "$work\out\tools.txt", "$work\out\meta.txt", "$work\out\exif.txt", "$work\out\bars.txt", "$work\out\console*.txt", "$work\out\find.txt", "$work\out\quicklook.txt", "$work\out\path.txt", "$work\out\tray.txt", "$work\out\menus.txt", "$work\out\projects.txt", "$work\out\undock.txt", "$work\out\docks.txt", "$work\out\session.txt", "$work\out\assets.txt", "$work\out\library.txt", "$work\out\pictures.txt", "$work\out\view3d.txt", "$work\out\alike.txt", "$work\out\apps.txt", "$work\out\git*.txt", "$work\out\update.txt"
 python "$PSScriptRoot\checkmeta.py" $env:TANDEM_FIXTURE
 python -B "$PSScriptRoot\apps.py" "$work\apps"  # the apps by themselves. After the rest, as encoding keeps the PC busy. Needs what is in apps\requirements.txt
 Write-Output "Pictures to look over: $work\out"

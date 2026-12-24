@@ -155,6 +155,7 @@ LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int id = LOWORD(w), code = HIWORD(w);
         if (id == IDCANCEL) for (auto& f : tp.f) if (f.type == L"text" && f.at.rfind(L"over:", 0) == 0 && f.h == GetFocus() && GetWindowTextLengthW(f.h)) { SetWindowTextW(f.h, L""); return 0; }  // Esc empties a search first
         if (id == IDCANCEL) { PostUI([id = tp.id] { CloseTool(id); }); return 0; }
+        if (id == IDOK) for (auto& f : tp.f) if (f.enter && f.h == GetFocus()) { PostUI([k = f.key, id = tp.id] { auto* t = ToolById(id); if (js && t) js->Call(t->cell, J::Array().push(k).push(L"enter")); }); return 0; }
         if (id == IDOK) id = 100;  // Enter presses the first button
         if (id >= 100 && id < 200 && code == 0) { if (js && id - 100 < (int)tp.btns.size()) PostUI([i = id - 100, id = tp.id] { auto* t = ToolById(id); if (js && t) js->Call(t->press, J::Array().push(i).push(PanelValues(*t))); }); return 0; }
         if (code == EN_SETFOCUS || code == EN_KILLFOCUS) InvalidateRect(h, nullptr, FALSE);
@@ -211,7 +212,7 @@ J PanelOp(const wstring& op, const J& a) {
             PanelField p{ f[L"key"].str(), f[L"type"].str(L"text") };
             bool chk = p.type == L"check", area = p.type == L"area";
             p.away = f[L"hidden"].b();
-            p.at = f[L"at"].str(); p.hint = f[L"hint"].str(); p.main = f[L"main"].b(); p.on = f[L"on"].b(); p.plain = f[L"plain"].b();
+            p.at = f[L"at"].str(); p.hint = f[L"hint"].str(); p.main = f[L"main"].b(); p.on = f[L"on"].b(); p.plain = f[L"plain"].b(); p.enter = f[L"enter"].b();
             p.label = mk(L"STATIC", p.type == L"button" ? L"" : f[L"label"].str(p.key), SS_LEFTNOWORDWRAP | SS_NOPREFIX | (chk ? SS_NOTIFY : 0), 250);
             if (chk) p.h = mk(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, id++);
             else if (p.type == L"button") p.h = mk(L"BUTTON", L"", WS_TABSTOP, id++);

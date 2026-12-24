@@ -3,7 +3,7 @@
 // can be in any dock, and an app can also have a window of its own (undock.h). Included by main.cpp.
 #pragma once
 
-struct PanelField { wstring key, type; HWND h = nullptr, label = nullptr, more = nullptr; RECT box{}; bool away = false; wstring at, hint; bool main = false, on = false, plain = false; };  // at: its place in a panel with views
+struct PanelField { wstring key, type; HWND h = nullptr, label = nullptr, more = nullptr; RECT box{}; bool away = false; wstring at, hint; bool main = false, on = false, plain = false, enter = false; };  // at: its place in a panel with views
 struct RowCell { wstring key, type; HWND h = nullptr; int row = 0, w = 0; RECT box{}; bool focus = false, faint = false, quiet = false, hover = false; };
 struct PanelRows { HWND h = nullptr, tips = nullptr; vector<RowCell> c; vector<int> indent; int scroll = 0, tall = 0, hot = -1; bool busy = false; std::list<wstring> tipText; };
 struct ViewRow {

@@ -1,6 +1,7 @@
 Tandem/Tandem*.exe
 Tandem/view3d*.exe
 Tandem/data/
+Tandem/look/
 __pycache__/
 # Personal addons stay on this PC
 Tandem/addons/my-*.js

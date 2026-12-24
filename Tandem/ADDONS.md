@@ -97,7 +97,7 @@ app.panel({
 - A row has `id`, `text`, `side` (at the right), `cells` (a list of columns at the right, in line with those of the other rows; each is text or `[text, color]`), `color`, `sideColor`, `icon`, `tags`, `bold`, `faint`, `indent` and `fold` for a tree (`true` is open, `false` closed, and `'none'` leaves room for the arrow), `head: true` for a heading, and `tick`: 0, 1 or 2 for partly. In code it has `kind` (`add`, `del`, `hunk`, `note` or `title`), the line numbers `a` and `b`, and `mark: [from, to]` for the part that changed
 - `view` hears `'pick'`, `'tick'` (`more` is on or off), `'open'` (double-click or Enter), `'menu'` (right-click), `'delete'`, `'more'`, `'size'` and `'fold'` (`more` is on when the row should open; send the rows again)
 - Fields go where `at` says: `'left'` or `'right'` for buttons in the top line, `'over:key'` or `'under:key'` for the column of a view. `main` fills a button with color and `plain` makes it gray
-- The panel also has `.picked(key)`, `.look(key, {label, main, on, off})` for buttons, `.focus(key)`, `.front()` and `.seen`. `.show` works on views too, so give views and fields different keys. Ctrl+Enter in a box calls `cell` with `'enter'`
+- The panel also has `.picked(key)`, `.look(key, {label, main, on, off})` for buttons, `.focus(key)`, `.front()` and `.seen`. `.show` works on views too, so give views and fields different keys. Ctrl+Enter in a box calls `cell` with `'enter'`. Enter in a box of one line with `enter: true` calls it with the key of the box and `'enter'`
 
 ### What another program draws
 
