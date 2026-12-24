@@ -3,6 +3,9 @@
 #include "term.h"
 
 // ---------- listing ----------
+struct Entry;
+// Several files shown as one item, such as the texture maps of a material. An addon makes these for a result list.
+struct Bundle { vector<Entry> files; wstring note, kind, picture; };  // note: a line under the name. picture: the file to show, if it isn't the first
 struct Entry {
     wstring name;   // file name, or "C:\" in the drive list
     wstring dir;    // containing folder; only set in result lists
@@ -13,9 +16,13 @@ struct Entry {
     bool sel = false, open = false;
     int depth = 0;          // indent level under expanded folders
     int group = 0;          // index into the tab's group names
+    std::shared_ptr<const Bundle> set;  // the files it stands for, itself first; none for an ordinary item
+    int count() const;      // how many files that is
     bool isDir() const { return attr & FILE_ATTRIBUTE_DIRECTORY; }
     const wstring& shown() const { return label.empty() ? name : label; }
 };
+
+inline int Entry::count() const { return set ? (int)set->files.size() : 1; }
 
 // Drives, network shares and Windows' own places have a full address for a name.
 inline bool Rooted(const wstring& name) { return name.size() > 1 && (name[1] == L':' || (name[0] == L'\\' && name[1] == L'\\') || (name[0] == L':' && name[1] == L':')); }

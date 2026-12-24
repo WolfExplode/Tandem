@@ -70,8 +70,8 @@ void ItemMenu(Pane& p, POINT at) {
     HMENU m = CreatePopupMenu();
     Menu k(m);
     int n = 0;
-    J items = J::Array();
-    for (int v : t.vis) if (t.items[v].sel) items.push(ItemJ(t, t.items[v]));
+    J items = SelectedJ(t);
+    auto tiles = std::count_if(t.vis.begin(), t.vis.end(), [&](int v) { return t.items[v].sel; });
     vector<int> cb;
     std::map<wstring, HMENU> groups;
     if (js) for (auto x : vector<MenuItem>(menus)) {
@@ -97,7 +97,7 @@ void ItemMenu(Pane& p, POINT at) {
         if (IsDrives(t)) { k.sep(); NetworkEntries(k); } else if (!t.path.empty() && t.results.empty()) ShellEntries(k, t.path, L" here");
         k.sep();
     } else {
-        if (sel.size() == 1 && !t.results.empty() && !Parent(sel[0]).empty()) k.add(L"Show in its folder", [&p, f = sel[0]] { NewTab(p, Parent(f)); p.t().wantFocus = Leaf(f); });
+        if (tiles == 1 && !t.results.empty() && !Parent(sel[0]).empty()) k.add(L"Show in its folder", [&p, f = sel[0]] { NewTab(p, Parent(f)); p.t().wantFocus = Leaf(f); });
         AppendMenuW(m, 0, 903, L"Rename\tF2");
     }
     AddShellMenu(t, sel, m);

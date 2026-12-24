@@ -88,7 +88,13 @@ J Host(const wstring& op, const J& a) {
         Tab& t = p.t();
         if (op == L"pane.path") return t.path;
         if (op == L"pane.shown") return J(dual || &p == &A());
-        if (op == L"pane.items") { J r = J::Array(); for (int v : t.vis) if (!a.at(1).b() || t.items[v].sel) r.push(ItemJ(t, t.items[v])); return r; }
+        if (op == L"pane.title") return t.results;
+        if (op == L"pane.items") {  // everything shown, the files selected, or (2) the items selected
+            if (a.at(1).b() && a.at(1).i() != 2) return SelectedJ(t);
+            J r = J::Array();
+            for (int v : t.vis) if (!a.at(1).b() || t.items[v].sel) r.push(ItemJ(t, t.items[v]));
+            return r;
+        }
         if (op == L"pane.focused") {  // the selected item the keyboard is on, or the first selected one
             if (t.focus >= 0 && t.focus < (int)t.vis.size() && t.items[t.vis[t.focus]].sel) return ItemJ(t, t.items[t.vis[t.focus]]);
             for (int v : t.vis) if (t.items[v].sel) return ItemJ(t, t.items[v]);
@@ -96,7 +102,7 @@ J Host(const wstring& op, const J& a) {
         }
         if (op == L"pane.go") { if (a.at(2).b()) NewTab(p, S0(1)); else Go(p, S0(1)); }
         if (op == L"pane.select") { std::set<wstring> n; for (auto& s : a.at(1).list()) n.insert(Lower(s));  // names or full paths
-             int f = -1; for (int v = 0; v < (int)t.vis.size(); v++) { Entry& e = t.items[t.vis[v]]; e.sel = n.count(Lower(e.name)) || n.count(Lower(Full(t, e))); if (e.sel && f < 0) f = v; } if (f >= 0) { t.focus = t.anchor = f; Reveal(p, f); } UpdateFacts(p); SetTimer(wnd, 7, 120, nullptr); InvalidateRect(p.list, nullptr, FALSE); InvalidateRect(wnd, nullptr, FALSE); PostUI([s = t.path] { Fire(L"select", s); }); }
+             int f = -1; for (int v = 0; v < (int)t.vis.size(); v++) { Entry& e = t.items[t.vis[v]]; e.sel = n.count(Lower(e.name)) || n.count(Lower(Full(t, e))) || (e.set && std::any_of(e.set->files.begin(), e.set->files.end(), [&](const Entry& f) { return n.count(Lower(Full(t, f))) > 0; })); if (e.sel && f < 0) f = v; } if (f >= 0) { t.focus = t.anchor = f; Reveal(p, f); } UpdateFacts(p); SetTimer(wnd, 7, 120, nullptr); InvalidateRect(p.list, nullptr, FALSE); InvalidateRect(wnd, nullptr, FALSE); PostUI([s = t.path] { Fire(L"select", s); }); }
         if (op == L"pane.refresh") Load(p, t);
         if (op == L"pane.filter") { t.filter = S0(1); Arrange(p); Redraw(); }
         if (op == L"pane.view") {
@@ -136,16 +142,36 @@ J Host(const wstring& op, const J& a) {
             vector<Entry> v;
             vector<wstring> groups;
             size_t at = 0;
-            for (auto& f : a.at(2).list()) {
+            // A path, or what app.find gave for it, which saves asking the disk again
+            auto file = [](const J& x, Entry& e) {
+                wstring f = x.t == J::Obj ? x[L"path"].str() : x.str();
+                if (x.t == J::Obj && x[L"modified"].t == J::Num && x[L"size"].t == J::Num) {
+                    uint64_t ms = (uint64_t)((x[L"modified"].num() + 11644473600000.0) * 10000);
+                    e.name = Leaf(f); e.size = (uint64_t)x[L"size"].num(); e.attr = x[L"isDir"].b() ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+                    e.mt = e.ct = { (DWORD)ms, (DWORD)(ms >> 32) };
+                } else if (!EntryAt(f, e)) return false;
+                e.dir = Parent(f);
+                return true;
+            };
+            for (auto& f : a.at(2).a) {
                 wstring g = a.at(3).at(at++).str();
                 Entry e;
-                if (!EntryAt(f, e)) continue;
-                e.dir = Parent(f);
+                if (f.t == J::Obj && f[L"files"].t == J::Arr) {
+                    auto set = std::make_shared<Bundle>();
+                    uint64_t size = 0;
+                    for (auto& x : f[L"files"].a) if (Entry k; file(x, k)) { size += k.size; set->files.push_back(std::move(k)); }
+                    if (set->files.empty()) continue;
+                    set->note = f[L"note"].str(); set->kind = f[L"kind"].str(); set->picture = f[L"picture"].str();
+                    e = set->files[0];
+                    e.size = size;
+                    e.label = f[L"label"].str(e.name);
+                    e.set = set;
+                } else if (!file(f, e)) continue;
                 if (!a.at(3).a.empty()) { if (groups.empty() || groups.back() != g) groups.push_back(g); e.group = (int)groups.size() - 1; }
                 v.push_back(std::move(e));
             }
             if (!dual && &p != &A()) Do(L"dual");  // it can't be seen otherwise
-            ShowResults(p, S0(1), std::move(v), groups);
+            ShowResults(p, S0(1), std::move(v), groups, a.at(4).b());
         }
         return J();
     }
@@ -269,7 +295,18 @@ J Host(const wstring& op, const J& a) {
         for (auto& p : P) if (p.t().path == Parent(d)) stop = p.t().stop;
         sizePool.add([=] { uint64_t n = FolderSize(d, *stop); bool cut = *stop; PostUI([=] { cbk(cb, cut ? J() : J((double)n)); }); });
     } else if (op == L"disk") { ULARGE_INTEGER f{}, t{}; GetDiskFreeSpaceExW(S0(0).c_str(), &f, &t, nullptr); J r; return r.set(L"free", (double)f.QuadPart).set(L"total", (double)t.QuadPart); }
-    else if (op == L"everything") { int id = ++evId; evWait[id] = a.at(0).i(); if (!EverythingQuery(wnd, S0(1), a.at(2).i(5000), id, a.at(3).i())) { evWait.erase(id); int cb = a.at(0).i(); bool there = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr); PostUI([=] { cbk(cb, J(), there ? L"Everything is busy" : L"Everything isn't running"); }); } }
+    else if (op == L"everything") {
+        auto ask = [a, cbk] {
+            int id = ++evId, cb = a.at(0).i();
+            evWait[id] = cb;
+            if (EverythingQuery(wnd, a.at(1).str(), a.at(2).i(5000), id, a.at(3).i())) return;
+            evWait.erase(id);
+            bool there = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr);
+            PostUI([=] { cbk(cb, J(), there ? L"Everything is busy" : L"Everything isn't running"); });
+        };
+        if (EverythingReady() || !StartEverything()) ask();
+        else std::thread([ask] { for (int i = 0; i < 200 && !EverythingReady(); i++) Sleep(200); PostUI(ask); }).detach();
+    }
     else if (op == L"sleep") { int cb = a.at(0).i(), ms = a.at(1).i(); std::thread([=] { Sleep(ms); PostUI([=] { cbk(cb, J()); }); }).detach(); }
     else if (op == L"store.get") return storeJ[S0(0).c_str()][S0(1).c_str()];
     else if (op == L"store.set") { if (string raw; ReadAll(Join(dataDir, L"addon-data.json"), raw)) if (J now = Parse(W(raw)); now.t == J::Obj) storeJ = now;  /* another window may have saved */ J s = storeJ[S0(0).c_str()]; s.set(S0(1).c_str(), a.at(2)); storeJ.set(S0(0).c_str(), s); WriteAll(Join(dataDir, L"addon-data.json"), U8(Dump(storeJ, true))); }
@@ -508,9 +545,9 @@ J Host(const wstring& op, const J& a) {
         StartQuick(act, S0(0));
         for (auto& k : a.at(1).a) SendMessageW(edit, WM_KEYDOWN, k.i(), 0);
         return edMode == Ed::Quick ? QuickTitle() : L"";
-    } else if (testMode && op == L"test.edit") {  // renames the focused item with these keys
+    } else if (testMode && op == L"test.edit") {  // renames the focused item with these keys, or text of more than one letter
         BeginRename(A());
-        for (auto& k : a.at(0).a) if (k.t == J::Str) RecaseName(k.s[0]); else SendMessageW(edit, WM_KEYDOWN, k.i(), 0);
+        for (auto& k : a.at(0).a) if (k.t == J::Str && k.s.size() > 1) SetWindowTextW(edit, k.s.c_str()); else if (k.t == J::Str) RecaseName(k.s[0]); else SendMessageW(edit, WM_KEYDOWN, k.i(), 0);
         DWORD x = 0, y = 0;
         SendMessageW(edit, EM_GETSEL, (WPARAM)&x, (LPARAM)&y);
         return EditText().substr(x, y - x);
@@ -545,9 +582,7 @@ J Host(const wstring& op, const J& a) {
     }
     else if (testMode && op == L"test.command") { for (auto& c : vector<Command>(commands)) if (c.title.substr(0, c.title.find(L'\t')) == S0(0)) { js->Call(c.cb, J::Array()); return true; } return false; }
     else if (testMode && op == L"test.item") {
-        Tab& t = A().t();
-        J it = J::Array();
-        for (int v : t.vis) if (t.items[v].sel) it.push(ItemJ(t, t.items[v]));
+        J it = SelectedJ(A().t());
         for (auto& x : vector<MenuItem>(menus)) if (Offered(x, it) == S0(0)) { js->Call(x.cb, J::Array().push(it)); return true; }
         return false;
     } else if (testMode && op == L"test.fill") { if (!front) return false; for (auto& x : a.at(0).o) PanelSet(*front, x.first, x.second); if (js && front->change) js->Call(front->change, J::Array().push(PanelValues(*front))); }
@@ -569,9 +604,7 @@ J Host(const wstring& op, const J& a) {
     else if (testMode && op == L"test.status") { J r = J::Array(); for (auto& c : vector<StatusCb>(statusCbs)) { J x = js->Call(c.text, J::Array().push(A().t().path)); r.push(x.t == J::Obj ? x[L"text"].str() : x.str()); } return r; }
     else if (testMode && op == L"test.menuitem") {  // what an addon's right-click entry would do with the selection; without one, the entries on offer
         vector<J> it;
-        J all = J::Array(), on = J::Array();
-        Tab& t = A().t();
-        for (int v : t.vis) if (t.items[v].sel) all.push(ItemJ(t, t.items[v]));
+        J all = SelectedJ(A().t()), on = J::Array();
         for (auto& m : vector<MenuItem>(menus)) if (wstring name = Offered(m, all); !name.empty()) { on.push(name); if (name == S0(0)) js->Call(m.cb, J::Array().push(all)); }
         return on;
     }

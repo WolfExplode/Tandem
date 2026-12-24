@@ -67,6 +67,28 @@ bool OpenOutside(const wchar_t* verb, const wstring& file, const wstring& args =
     if (plain && Elevated() && OpenThroughExplorer(verb, file, args, dir)) return true;
     return (INT_PTR)ShellExecuteW(wnd, verb && *verb ? verb : nullptr, file.c_str(), args.empty() ? nullptr : args.c_str(), dir.empty() ? nullptr : dir.c_str(), SW_SHOWNORMAL) > 32;
 }
+// Everything's program holds the index; its service alone can't answer. True once the program has read its index.
+bool EverythingReady() {
+    HWND ev = FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr);
+    DWORD_PTR loaded = 0;
+    return ev && SendMessageTimeoutW(ev, WM_USER, 401, 0, SMTO_ABORTIFHUNG, 1000, &loaded) && loaded;
+}
+// Starts Everything in the background if it is installed and not running. False if there is nothing to wait for.
+bool StartEverything() {
+    if (FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr)) return true;
+    wchar_t desk[64]{};
+    GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, desk, sizeof desk, nullptr);
+    if (!SameText(desk, L"Default")) return false;  // on the tests' hidden desktop it would run where nobody can reach it
+    static ULONGLONG at = 0;
+    if (at && GetTickCount64() - at < 60000) return true;
+    for (auto dir : { L"%ProgramFiles%", L"%ProgramFiles(x86)%" }) if (wstring exe = Expand(wstring(dir) + L"\\Everything\\Everything.exe"); Exists(exe)) {
+        if (!OpenOutside(nullptr, exe, L"-startup", Parent(exe))) return false;
+        at = GetTickCount64();
+        Toast(L"Starting Everything\u2026");
+        return true;
+    }
+    return false;
+}
 // Windows starts these in its own folder whatever it is told, so the shell is asked to go to the right one.
 void OpenAdminShell(const wstring& dir, const wstring& command) {
     int n = 0;

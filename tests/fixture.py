@@ -81,3 +81,17 @@ code = b''.join(b'// line %d\nfunction f%d() {\n\treturn %d;\n}\n' % (i, i, i) f
 put('Texts/code.js', code); put('Texts/few.json', b'{ "a": 1 }'); put('Texts/prose.md', b'# Title\n\n' + b'A long paragraph that has to wrap to be readable. ' * 30)
 put('Texts/utf16.txt', 'Wide \u5fc3\u97f3 text\r\nsecond'.encode('utf-16')); put('Texts/utf8.txt', '\u5fc3\u97f3 '.encode() * 3000); put('Texts/ansi.txt', b'caf\xe9 na\xefve\r\n' * 5)
 put('Texts/empty.txt', b''); put('Texts/binary.dat', bytes(range(256)) * 20); put('Texts/link.url', b'[InternetShortcut]\r\nURL=https://example.com/\r\n'); put('Texts/pic.png', png(320, 200, (80, 160, 220)))
+# 3D assets as they are really named, by several makers. Only the pictures are real.
+tone = lambda *c: png(64, 64, c)
+for n, c in (('basecolor', (150, 90, 60)), ('normal', (128, 128, 255)), ('roughness', (170, 170, 170)), ('metallic', (10, 10, 10))): put(f'Assets/Rusty_Metal_{n}.png', tone(*c))
+for k in (1, 2): [put(f'Assets/Bricks/Bricks076_{k}K-JPG_{n}.jpg', tone(*c)) for n, c in (('Color', (160, 70, 50)), ('NormalGL', (128, 128, 255)), ('NormalDX', (128, 120, 255)), ('AmbientOcclusion', (230, 230, 230)))]
+put('Assets/Bricks/Bricks076.png', tone(200, 80, 60)); put('Assets/Bricks/TilesFish_COL_1K_METALNESS.png', tone(60, 90, 140)); put('Assets/Bricks/TilesFish_NRM_1K_METALNESS.png', tone(128, 128, 255))
+for n in ('normal', 'emission'): put(f'Assets/Lamp/{n}.png', tone(90, 90, 200))
+for k in (1, 4): put(f'Assets/Scratches/ultufiac_{k}K_Roughness.jpg', tone(90, 90, 90))
+put('Assets/Scratches/ultufiac_Preview.png', tone(120, 120, 120)); put('Assets/Scratches/lonely_Roughness.jpg', tone(70, 70, 70))
+put('Assets/Models/chair.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'); put('Assets/Models/chair.mtl', b'newmtl a\n'); put('Assets/Models/chair.fbx', b'x'); put('Assets/Models/chair_preview.png', tone(100, 140, 100)); put('Assets/Models/scene.blend', b'BLENDER')
+for k in (2, 8): put(f'Assets/Sky/lounge_{k}k.hdr', b'#?RADIANCE\n')
+for i in range(20): put(f'Assets/Rain/rain.{i + 1100}.exr', b'v/1\x01')
+for n in ('normal', 'emission', 'masks', 'decal'): put(f'Assets/Decals/007/{n}.png', tone(100, 60, 160))
+put('Assets/Decals/007/decal.blend', b'BLENDER'); put('Assets/.alg_meta/x_normal.png', b'-'); put('Assets/.alg_meta/x_basecolor.png', b'-')
+put('Assets/photo.jpg', tone(30, 120, 200)); put('Assets/readme.txt', b'no')

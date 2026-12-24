@@ -103,7 +103,17 @@ void Load(Pane& p, Tab& t, bool keep) {
         vector<wstring> none;
         if (res) {
             L->items = bin ? ReadBin() : have;
-            if (!visits && !bin) std::erase_if(L->items, [&](const Entry& e) { return !*stop && !Exists(At(path, e)); });  // gone since the search
+            if (!visits && !bin) std::erase_if(L->items, [&](Entry& e) {  // gone since the search
+                if (*stop) return false;
+                if (!e.set) return !Exists(At(path, e));
+                auto left = std::make_shared<Bundle>(*e.set);
+                if (!std::erase_if(left->files, [&](const Entry& f) { return !Exists(At(path, f)); })) return false;
+                if (left->files.empty()) return true;
+                e.name = left->files[0].name; e.dir = left->files[0].dir; e.size = 0;
+                for (auto& f : left->files) e.size += f.size;
+                e.set = left;
+                return false;
+            });
             if (fixed) L->groups = names; else Organize(L->items, path, sort, desc, group, L->groups, *stop, then);
         } else if (flat == Flat::Off) {
             if (!ListFolder(path, hid, L->items, err)) L->error = WinError(err);
@@ -317,8 +327,24 @@ void MoveTab(int from, int i, int dest, int to) {
     TidyGroups();
     SaveSoon();
 }
-void ShowResults(Pane& p, const wstring& title, vector<Entry> v, vector<wstring> groups = {}) {
+// "keep" puts a fresh copy of the same list in place of the old one: the selection, the filter and the scrolling stay.
+void ShowResults(Pane& p, const wstring& title, vector<Entry> v, vector<wstring> groups = {}, bool keep = false) {
     Tab& t = p.t();
+    if (keep && t.results == title) {
+        if (edMode == Ed::Rename && &P[edPane] == &p) return;  // not while a name is being typed
+        std::unordered_set<wstring> sel;
+        wstring foc = t.focus >= 0 && t.focus < (int)t.vis.size() ? Full(t, t.items[t.vis[t.focus]]) : L"";
+        for (auto& e : t.items) if (e.sel) sel.insert(Full(t, e));
+        for (auto& e : v) e.sel = !sel.empty() && sel.count(Full(t, e)) > 0;
+        *t.stop = true;
+        t.gen = nextGen++;
+        t.items = std::move(v); t.fixed = !groups.empty(); t.groupNames = std::move(groups); t.loading = false; t.focus = t.anchor = -1;
+        Arrange(p);
+        for (int i = 0; i < (int)t.vis.size() && t.focus < 0; i++) if (Full(t, t.items[t.vis[i]]) == foc) t.focus = t.anchor = i;
+        SetTimer(wnd, 7, 120, nullptr);
+        InvalidateRect(wnd, nullptr, FALSE);
+        return;
+    }
     if (t.results.empty()) { t.back.push_back(t.path); t.fwd.clear(); }
     t.gen = nextGen++;
     *t.stop = true;

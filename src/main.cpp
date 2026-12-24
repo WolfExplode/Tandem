@@ -153,6 +153,7 @@ constexpr int QUICK_W = 132, SEARCH_MENU_W = 42;
 enum class Ed { None, Rename, Path, Quick, Search } edMode = Ed::None;
 int edPane = 0;
 wstring edTarget;
+bool edSet = false;  // the name being edited is that of several files
 bool edBusy = false, reloadWanted = false;
 Pool thumbPool(4), sizePool(4), propPool(2), factPool(2);
 std::map<wstring, int> widths;  // column key -> width
@@ -191,7 +192,9 @@ void Fire(const wchar_t* ev, J arg = J(), J more = J()) {
 vector<wstring> Selected(Pane& p) {
     vector<wstring> r;
     Tab& t = p.t();
-    for (int i : t.vis) if (t.items[i].sel) r.push_back(Full(t, t.items[i]));
+    for (int i : t.vis) if (const Entry& e = t.items[i]; e.sel) {
+        if (e.set) for (auto& f : e.set->files) r.push_back(Full(t, f)); else r.push_back(Full(t, e));
+    }
     return r;
 }
 J ItemJ(const Tab& t, const Entry& e) {
@@ -199,8 +202,18 @@ J ItemJ(const Tab& t, const Entry& e) {
     j.set(L"name", t.bin ? e.label : e.name).set(L"path", Full(t, e)).set(L"isDir", J(e.isDir())).set(L"size", (double)e.size).set(L"ext", e.isDir() ? L"" : Ext(e.name));
     j.set(L"key", CellCache::Stamp(e));
     j.set(L"modified", (double)(((uint64_t)e.mt.dwHighDateTime << 32 | e.mt.dwLowDateTime) / 10000) - 11644473600000.0);
+    if (e.set) { J f = J::Array(); for (auto& x : e.set->files) f.push(Full(t, x)); j.set(L"label", e.label).set(L"note", e.set->note).set(L"files", f); }
     return j;
 }
+// The selected items as addons get them: an item that stands for several files is given as those files.
+J SelectedJ(const Tab& t) {
+    J r = J::Array();
+    for (int v : t.vis) if (const Entry& e = t.items[v]; e.sel) {
+        if (e.set) for (auto& f : e.set->files) r.push(ItemJ(t, f)); else r.push(ItemJ(t, e));
+    }
+    return r;
+}
+const wstring& PictureOf(const Entry& e, const wstring& full) { return e.set && !e.set->picture.empty() ? e.set->picture : full; }
 
 // ---------- layout of a list ----------
 int HeadH() { return S(26); }
@@ -241,7 +254,7 @@ void Arrange(Pane& p) {
     int rh = ItemH(t);
     for (int i = 0; i < (int)t.items.size(); i++) {
         Entry& e = t.items[i];
-        if (!f.empty() && !Matches(t.visits ? Full(t, e) : e.shown(), f)) { e.sel = false; t.filtered++; continue; }
+        if (!f.empty() && !Matches(t.visits ? Full(t, e) : e.set ? e.label + L" " + e.name : e.shown(), f)) { e.sel = false; t.filtered++; continue; }
         if (g && e.group != last) {
             if (col) { y += rh; col = 0; }
             last = e.group;
@@ -649,7 +662,7 @@ void PaintList(Pane& p, HDC dc, RECT rc) {
             bool lit = e.sel || v == p.drop, foc = v == t.focus && active;
             if (lit || v == p.hot || foc) Round(dc, c, S(6), lit ? C::sel : v == p.hot ? C::hot : C::bg, foc || v == p.drop ? C::accent : CLR_INVALID);
             int px = S(p.thumbPx);
-            if (Thumb* th = GetThumb(full, e, px)) DrawBmp(dc, *th, x + (ItemW(t) - th->w) / 2, y + S(8) + (px - th->h) / 2, e.attr & FILE_ATTRIBUTE_HIDDEN ? 150 : 255);
+            if (Thumb* th = GetThumb(PictureOf(e, full), e, px)) DrawBmp(dc, *th, x + (ItemW(t) - th->w) / 2, y + S(8) + (px - th->h) / 2, e.attr & FILE_ATTRIBUTE_HIDDEN ? 150 : 255);
             else ImageList_Draw(SmallIcons(), IconFor(full, e), dc, x + (ItemW(t) - S(16)) / 2, y + S(8) + (px - S(16)) / 2, ILD_TRANSPARENT);
             // the name takes one or two lines and the details follow straight after it
             RECT n{ x + S(7), y + S(12) + px, x + ItemW(t) - S(7), y + S(42) + px }, m{ 0, 0, Width(n), 0 };
@@ -658,8 +671,8 @@ void PaintList(Pane& p, HDC dc, RECT rc) {
             if (edMode != Ed::Rename || edPane != &p - P || edTarget != full) Text(dc, e.shown(), n, fSmall, nameC, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
             RECT d{ n.left, n.top + std::min<int>(m.bottom, Height(n)) + S(1), n.right, 0 };
             d.bottom = d.top + S(14);
-            wstring second = FolderCol(t) ? CellText(t, e, full, C_FOLDER) : FmtDate(e.mt);
-            if (!second.empty()) { Text(dc, second, d, fSmall, C::dim, DT_CENTER | DT_SINGLELINE | (FolderCol(t) ? DT_PATH_ELLIPSIS : 0)); OffsetRect(&d, 0, S(14)); }
+            wstring second = e.set ? e.set->note : FolderCol(t) ? CellText(t, e, full, C_FOLDER) : FmtDate(e.mt);
+            if (!second.empty()) { Text(dc, second, d, fSmall, C::dim, DT_CENTER | DT_SINGLELINE | (e.set ? DT_END_ELLIPSIS : FolderCol(t) ? DT_PATH_ELLIPSIS : 0)); OffsetRect(&d, 0, S(14)); }
             Text(dc, CellText(t, e, full, C_SIZE, &ask), d, fSmall, C::dim, DT_CENTER | DT_SINGLELINE);
             badge({ c.right - S(24), c.top + S(2), c.right - S(2), c.top + S(24) });
             arrow();
@@ -692,7 +705,7 @@ void PaintList(Pane& p, HDC dc, RECT rc) {
                     arrow();
                     tick();
                     q.left = c.x + NameX(e);
-                    Thumb* th = t.pics ? GetThumb(full, e, S(48)) : nullptr;
+                    Thumb* th = t.pics ? GetThumb(PictureOf(e, full), e, S(48)) : nullptr;
                     if (th) DrawBmp(dc, *th, q.left + (S(58) - th->w) / 2, y + (h - th->h) / 2, e.attr & FILE_ATTRIBUTE_HIDDEN ? 150 : 255);
                     else ImageList_Draw(SmallIcons(), IconFor(full, e), dc, q.left + (t.pics ? S(21) : 0), y + (h - S(16)) / 2, ILD_TRANSPARENT);
                     q.left += IconW(t);
@@ -967,7 +980,7 @@ void PaintMain(HDC dc, RECT rc) {
         Fill(dc, p.statR, C::bar);
         int d = 0, f = 0, sd = 0, sf = 0;
         uint64_t b = 0, sb = 0;
-        for (int v : t.vis) { Entry& e = t.items[v]; (e.isDir() ? d : f)++; b += e.isDir() ? 0 : e.size; if (e.sel) { (e.isDir() ? sd : sf)++; sb += e.isDir() ? 0 : e.size; } }
+        for (int v : t.vis) { Entry& e = t.items[v]; (e.isDir() ? d : f) += e.count(); b += e.isDir() ? 0 : e.size; if (e.sel) { (e.isDir() ? sd : sf) += e.count(); sb += e.isDir() ? 0 : e.size; } }
         int top = p.statR.top, bot = p.statR.bottom, sx = p.statR.left + S(8), rgt = p.statR.right - S(8);
         auto part = [&](const wstring& s, const wstring& tip, COLORREF c) { int w = TextW(dc, s, fSmall); RECT r{ sx, top, sx + w, bot }; Text(dc, s, r, fSmall, c); AddZone(r, tip, nullptr, [pi, s](POINT q) { StatusMenu(pi, s, q); }); sx += w + S(16); };
         auto glyph = [&](const wchar_t* g) { Text(dc, g, { sx, top, sx + S(18), bot }, fGlyph, C::accent); sx += S(20); };
@@ -1124,6 +1137,14 @@ void Moved(const Pairs& moves) {
     std::unordered_map<wstring, wstring> to;
     for (auto& m : moves) if (Lower(m.second).find(L"\\$recycle.bin\\") == wstring::npos) to[Lower(m.first)] = m.second;
     for (auto& p : P) for (auto& tp : p.tabs) for (auto& e : tp->items) {  // renamed items keep their place and selection
+        if (e.set) {
+            auto now = std::make_shared<Bundle>(*e.set);
+            bool any = false;
+            for (auto& f : now->files) if (auto i = to.find(Lower(Full(*tp, f))); i != to.end()) { if (SameText(now->picture, i->first)) now->picture = i->second; f.dir = Parent(i->second); f.name = Leaf(i->second); any = true; }
+            if (auto i = to.find(Lower(now->picture)); i != to.end()) now->picture = i->second;
+            if (any) { e.name = now->files[0].name; e.dir = now->files[0].dir; e.set = now; }
+            continue;
+        }
         auto it = to.find(Lower(Full(*tp, e)));
         if (it == to.end()) continue;
         if (!tp->results.empty()) e.dir = Parent(it->second); else if (!SameText(Parent(it->first), Parent(it->second))) continue;
@@ -1189,6 +1210,26 @@ bool Rename(const wstring& from, const wstring& to) {
     Redraw();
     return true;
 }
+// Gives the files of one item a new name in place of the part they all start with, as one step.
+void RenameSet(Pane& p, const wstring& path, const wstring& to) {
+    Tab& t = p.t();
+    for (auto& e : t.items) if (e.set && SameText(Full(t, e), path)) {
+        const wstring was = e.label;
+        if (to == was) return;
+        Pairs ps;
+        for (auto& f : e.set->files) {
+            if (f.name.size() < was.size() || !SameText(f.name.substr(0, was.size()), was)) { Toast(L"The files of \"" + was + L"\" don't all start with that name. Rename them in their folder"); return; }
+            ps.push_back({ Full(t, f), Join(f.dir, to + f.name.substr(was.size())) });
+        }
+        wstring problem;
+        auto done = RenameAll(ps, problem);
+        if (problem.empty()) e.label = to;
+        Remember(L"Rename " + Count(done.size()), done);  // this moves the items along
+        Toast(problem.empty() ? L"Renamed " + Count(done.size()) : problem);
+        Redraw();
+        return;
+    }
+}
 void EndEdit(bool commit) {
     if (edMode == Ed::None || edBusy) return;
     edBusy = true;
@@ -1199,7 +1240,8 @@ void EndEdit(bool commit) {
     ShowWindow(edit, SW_HIDE);
     if (GetFocus() == edit) SetFocus(P[edPane].list);
     edBusy = false;
-    if (m == Ed::Rename && commit && !s.empty() && s != Leaf(edTarget)) Rename(edTarget, Join(Parent(edTarget), Trim(s)));
+    if (m == Ed::Rename && commit && !Trim(s).empty() && edSet) RenameSet(P[edPane], edTarget, Trim(s));
+    else if (m == Ed::Rename && commit && !s.empty() && s != Leaf(edTarget)) Rename(edTarget, Join(Parent(edTarget), Trim(s)));
     InvalidateRect(wnd, nullptr, FALSE);
     if (m == Ed::Rename) InvalidateRect(P[edPane].list, nullptr, FALSE);
 }
@@ -1215,7 +1257,8 @@ void BeginRename(Pane& p, const wstring& text = L"") {
     else { auto cl = ColLayout(t); r = { NameX(e) + IconW(t) - S(2), q.y - t.scroll, cl[0].w, q.y - t.scroll + ItemH(t) }; }
     OffsetRect(&r, 0, HeadH());
     MapWindowPoints(p.list, wnd, (POINT*)&r, 2);
-    StartEdit(Ed::Rename, (int)(&p - P), r, text.empty() ? e.name : text, Full(t, e));
+    StartEdit(Ed::Rename, (int)(&p - P), r, !text.empty() ? text : e.set ? e.label : e.name, Full(t, e));
+    edSet = e.set != nullptr;
 }
 // ---------- the quick field ----------
 // Typing in a list opens it. It filters the folder, or with the setting "typing" at "find" jumps to a matching name.

@@ -122,6 +122,8 @@ app.section({
 
 - `.path`, `.paths` (selected paths), `.selected`, `.items`, `.focused` (the selected item the keyboard is on, or `null`)
 - `.go(path, {newTab: true})`, `.select(names)`, `.refresh()`, `.show(title, paths, groups)` (`groups` is optional: one heading per path)
+- `.show` also takes tiles that stand for several files, as in `assets.js`: `{label, files: [path, ...], note, kind, picture}`. `note` is the line under the name, `kind` is what the Type column says and `picture` is the file to show. Copying, dragging, tagging, renaming and deleting such a tile does so for all of its files. Give files as `app.find` returned them and the disk isn't asked again. With `{keep: true}` as the fourth argument a new list replaces the one with the same title, and the selection and scrolling stay
+- `.selected` and `.paths` hold every file of the selected tiles. `.tiles` holds the tiles themselves, with their `label`, `note` and `files`. `.title` is the title of the list on show, or `''` for a folder
 - `.tabs`: read or replace the tabs. Each has `path`, `name`, `color`, `lock`, `current` and, for a tab in a group, `group` with its `name`, `color` and `shut`
 - `.filter = 'text'`
 - `.shown` is false for the other pane while only one is on screen. It keeps its folder and selection, so check this before using them

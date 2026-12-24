@@ -115,6 +115,7 @@ public:
 inline CellCache g_cells;
 
 inline wstring TypeName(const Entry& e) {
+    if (e.set && !e.set->kind.empty()) return e.set->kind;
     static std::mutex mx;
     static std::unordered_map<wstring, wstring> names;
     wstring x = e.isDir() ? L"<dir>" : Ext(e.name);

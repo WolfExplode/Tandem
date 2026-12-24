@@ -272,9 +272,7 @@ void AskSection(size_t i) {
     static int next = 0;
     Section& x = sections[i];
     x.token = ++next; x.loading = true; x.error.clear(); x.have.clear();
-    J items = J::Array();
-    Tab& t = A().t();
-    for (int v : t.vis) if (t.items[v].sel) items.push(ItemJ(t, t.items[v]));
+    J items = SelectedJ(A().t());
     js->Call(x.rows, J::Array().push(items).push(x.token));
 }
 // Runs once the selection has settled: decides which sections to show, and fills the open ones.
@@ -283,9 +281,7 @@ void SyncSections() {
     if (sections.empty()) return;
     PostUI([] {
         if (!js || !showDetail || A().tabs.empty()) return;
-        J items = J::Array();
-        Tab& t = A().t();
-        for (int v : t.vis) if (t.items[v].sel) items.push(ItemJ(t, t.items[v]));
+        J items = SelectedJ(A().t());
         for (size_t i = 0; i < sections.size(); i++) {
             bool on = !items.a.empty() && (!sections[i].when || js->Call(sections[i].when, J::Array().push(items)).b());
             if (i >= sections.size()) return;
@@ -354,11 +350,11 @@ void PaintInfo(HDC dc, RECT rc) {
         zone(q, tip, f);
         x += w + S(5);
     };
-    int n = 0, one = -1;
+    int n = 0, one = -1, nf = 0;  // items, and the files they stand for
     uint64_t total = 0;
     std::map<wstring, int> types;
-    for (int v : t.vis) if (t.items[v].sel) { Entry& e = t.items[v]; n++; one = v; total += e.isDir() ? 0 : e.size; types[TypeName(e)]++; }
-    bool fresh = I.loaded && !I.files.empty() && (int)I.want.size() == n && n;
+    for (int v : t.vis) if (t.items[v].sel) { Entry& e = t.items[v]; n++; nf += e.count(); one = v; total += e.isDir() ? 0 : e.size; types[TypeName(e)]++; }
+    bool fresh = I.loaded && !I.files.empty() && (int)I.want.size() == nf && n;
     int kinds = 0;
     bool canCover = false, covers = false;
     if (fresh) for (auto& m : I.files) { kinds |= m.kind; canCover |= m.can.count(L"cover") > 0; covers |= m.cover; }
@@ -369,7 +365,7 @@ void PaintInfo(HDC dc, RECT rc) {
         wstring full = Full(t, e);
         {
             int px = std::min(r - l, S(KindOf(full, e.isDir()) & (M_OTHER | M_FOLDER) ? 96 : 220)) & ~15;
-            Thumb* th = px >= 32 ? GetThumb(full, e, px) : nullptr;
+            Thumb* th = px >= 32 ? GetThumb(PictureOf(e, full), e, px) : nullptr;
             int h = th ? th->h : IsPicture(Ext(e.name)) || canCover ? px * 2 / 3 : 0;  // hold the space so nothing jumps
             if (th) DrawBmp(dc, *th, l + (r - l - th->w) / 2, y);
             if (h && canCover) { RECT q{ l, y, r, y + h }; zone(q, L"Click to change the cover, or drop a picture here", [] { PickCover(); }, CoverMenu); if (I.dropOn) Round(dc, q, S(5), CLR_INVALID, C::accent); }
@@ -380,7 +376,8 @@ void PaintInfo(HDC dc, RECT rc) {
         zone({ l, top, r, y }, L"Click to rename", [] { SetFocus(A().list); BeginRename(A()); }, [full](POINT q) { NameMenu(full, q); });
         wstring a = TypeName(e), b;
         if (!e.isDir()) a += L"  \u00B7  " + FmtSize(e.size);
-        if (p.facts.path == full) for (auto& x : p.facts.lines) if (x.first == L"Dimensions" || x.first == L"Length" || x.first == L"Frame rate" || x.first == L"Bitrate" || x.first == L"Audio" || x.first == L"Pages" || x.first == L"Contains" || (e.isDir() && x.first == L"Size")) b += (b.empty() ? L"" : L"  \u00B7  ") + (x.first == L"Length" && x.second.rfind(L"00:", 0) == 0 ? x.second.substr(3) : x.second);
+        if (e.set) b = e.set->note;
+        else if (p.facts.path == full) for (auto& x : p.facts.lines) if (x.first == L"Dimensions" || x.first == L"Length" || x.first == L"Frame rate" || x.first == L"Bitrate" || x.first == L"Audio" || x.first == L"Pages" || x.first == L"Contains" || (e.isDir() && x.first == L"Size")) b += (b.empty() ? L"" : L"  \u00B7  ") + (x.first == L"Length" && x.second.rfind(L"00:", 0) == 0 ? x.second.substr(3) : x.second);
         y += InfoText(dc, a, { l, y, r, 0 }, fSmall, C::dim, 2) + S(2);
         if (!b.empty()) y += InfoText(dc, b, { l, y, r, 0 }, fSmall, C::dim, 2) + S(2);
     } else if (n > 1) {

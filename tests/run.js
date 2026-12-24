@@ -3,6 +3,7 @@ const lines = []; let bad = 0;
 const ok = (name, cond, extra) => { if (!cond) bad++; lines.push((cond ? 'ok    ' : 'FAIL  ') + name + (cond ? '' : '   got: ' + JSON.stringify(extra))); };
 const state = (c) => app.test('state', c || 99);
 const settle = async (ms) => { for (let i = 0; i < 200; i++) { await app.sleep(50); if (!state().loading) break; } await app.sleep(ms || 60); };
+const until = async (f, ms) => { for (let i = 0; i < (ms || 8000) / 50; i++) { if (f()) return true; await app.sleep(50); } return false; };  // for answers that take longer while the other tests keep the PC busy
 const names = () => app.pane.items.map(i => i.name);
 const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, String(e.stack || e)); } };
 (async () => {
@@ -27,26 +28,27 @@ const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, Strin
     app.pane.view = 'group:none'; app.pane.view = 'sort:Name'; await settle();
   });
   await step('info', async () => {
-    app.pane.select(['pic.png']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
+    app.pane.select(['pic.png']); app.test('key', 32); app.test('key', 32); await until(() => /320/.test(state().facts));
     ok('picture facts', /320/.test(state().facts), state().facts);
-    app.pane.select(['sub']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
+    app.pane.select(['sub']); app.test('key', 32); app.test('key', 32); await until(() => /2 files, 1 folder/.test(state().facts));
     ok('folder facts', /2 files, 1 folder/.test(state().facts), state().facts);
-    app.pane.select(['sub', 'empty']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
+    app.pane.select(['sub', 'empty']); app.test('key', 32); app.test('key', 32); await until(() => /^9\.\d+ KB in total   3 files, 1 folder inside$/.test(state().facts));
     ok('several folders are added up', /^9\.\d+ KB in total   3 files, 1 folder inside$/.test(state().facts), state().facts);
-    app.pane.select(['sub', 'empty', 'file1.txt']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
+    app.pane.select(['sub', 'empty', 'file1.txt']); app.test('key', 32); app.test('key', 32); await until(() => /in total   3 files, 1 folder inside$/.test(state().facts));
     ok('selected files count in the size', /in total   3 files, 1 folder inside$/.test(state().facts) && !/^9\.\d+ KB/.test(state().facts), state().facts);
     app.test('snap', OUT + '\\several.png');
     app.pane.select(['sub']); app.test('key', 32); app.test('key', 32); await app.sleep(700);
     app.test('snap', OUT + '\\details.png'); await app.sleep(900);
     app.test('snap', OUT + '\\details.png');
     ok('disk space', state().disk > 1e9, state().disk);
+    await until(() => state().cells.some(c => /^sub=9\.7/.test(c)));
     ok('folder size addon', state().cells.some(c => /^sub=9\.7/.test(c)), state().cells);
   });
   await step('views', async () => {
     app.pane.view = 'flat'; await settle(); ok('flat, mixed', app.pane.items.length === 15, names());
     app.pane.view = 'flat-files'; await settle(); ok('flat, files only', app.pane.items.length === 12 && !app.pane.items.some(i => i.isDir), names());
     app.pane.view = 'flat-grouped'; await settle(); ok('flat, each folder followed by its contents', names().slice(0, 7).join() === 'empty,.keep,sub,deep,bottom.txt,inner.txt,file1.txt' && !state().heads.length, names());
-    app.pane.select(['sub', 'deep', 'bottom.txt', 'inner.txt']); await app.sleep(700);
+    app.pane.select(['sub', 'deep', 'bottom.txt', 'inner.txt']); await until(() => /^9\.\d+ KB in total   2 files, 1 folder inside$/.test(state().facts));
     ok('nothing is counted twice in flat view', /^9\.\d+ KB in total   2 files, 1 folder inside$/.test(state().facts), state().facts);
     app.test('snap', OUT + '\\flat.png');
     app.pane.view = 'flat-off'; await settle();
@@ -96,7 +98,8 @@ const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, Strin
     };
     ok('search hint follows the choice', flip('tandem') === 'Files in {folder}'); await both('Tandem');
     flip('regex'); await is('unfinished expression explained', '(', "That regular expression isn't finished"); flip('regex');
-    await app.sleep(2500); flip('folder'); await both('Everything');
+    for (let i = 0, n = 0; i < 60 && n < 6; i++) { await app.sleep(250); try { n = (await app.everything('"' + d + '\\"', { matchPath: true })).length; } catch (e) { if (!/busy/.test(e)) throw e; } }  // Everything hears of new files a little later
+    flip('folder'); await both('Everything');
     flip('all'); app.pane.go(d); await settle(); app.test('search', 'notepad.exe'); await app.sleep(800); ok('search: all drives', app.pane.items.some(i => /\\Windows\\/i.test(i.path)), names().slice(0, 5));
     flip('windows'); const w = await look("it's 100% cat"); ok('search: Windows Search answers', !/answer|running/.test(w), w);
     flip('folder');
