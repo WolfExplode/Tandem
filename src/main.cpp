@@ -1531,6 +1531,7 @@ vector<wstring> AddonNames();
 
 #include "commands.h"
 #include "drag.h"
+#include "hover.h"
 #include "list.h"
 // ---------- keys ----------
 constexpr int K_CTRL = 0x100, K_SHIFT = 0x200, K_ALT = 0x400;
@@ -1551,6 +1552,7 @@ int ParseKey(const wstring& s) {
 }
 bool HandleKey(const MSG& m) {
     if (m.message != WM_KEYDOWN && m.message != WM_SYSKEYDOWN) return false;
+    if (m.wParam != VK_CONTROL && m.wParam != VK_SHIFT && m.wParam != VK_MENU) HoverOff();
     if (m.hwnd != wnd && !IsChild(wnd, m.hwnd)) return false;
     int k = (int)m.wParam | (GetKeyState(VK_CONTROL) < 0 ? K_CTRL : 0) | (GetKeyState(VK_SHIFT) < 0 ? K_SHIFT : 0) | (GetKeyState(VK_MENU) < 0 ? K_ALT : 0);
     if (k == (K_CTRL | VK_OEM_3)) { Do(L"output"); if (int i = ConsoleDock(); i >= 0) FocusDock(i); return true; }
@@ -2020,6 +2022,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     MakeFrames(LoadIconW(inst, MAKEINTRESOURCEW(1)), nullptr);
     if (s[L"floats"].t == J::Obj) floatsJ = s[L"floats"];
     MakeInfo();
+    MakeHover();
     g_extraProp = ExtraProp;
     MakeFonts();
     { auto* d = new DropTarget(-1); RegisterDragDrop(wnd, d); d->Release(); }  // the tabs

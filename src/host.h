@@ -854,6 +854,15 @@ J Host(const wstring& op, const J& a) {
     }
     else if (testMode && op == L"test.pipe") return TestPipe();
     else if (testMode && op == L"test.key") { PressCtrl c(a.at(1).b()); MSG m{ A().list, WM_KEYDOWN, (WPARAM)a.at(0).i() }; if (!HandleKey(m)) SendMessageW(m.hwnd, m.message, m.wParam, 0); }
+    else if (testMode && op == L"test.hover") {  // ("on", name) moves the mouse over an item, ("snap", file) photographs the box; then what it says
+        Tab& t = A().t();
+        if (S0(0) == L"on") for (int v = 0; v < (int)t.vis.size(); v++) if (t.items[t.vis[v]].shown() == S0(1)) SendMessageW(A().list, WM_MOUSEMOVE, 0, MAKELPARAM(t.pos[v].x + S(20), t.pos[v].y + HeadH() - t.scroll + S(10)));
+        if (S0(0) == L"snap") return SnapWindow(H.h, S0(1));
+        J r, rows;
+        rows = J::Object();
+        for (auto& x : HoverAll()) rows.set(x.first.c_str(), x.second);
+        return r.set(L"on", J(H.on)).set(L"ready", J(H.ready)).set(L"name", H.name).set(L"rows", rows);
+    }
     else if (testMode && op == L"test.zoom") {  // turns the wheel with Ctrl held over a pane (0 this one, 1 the other), then reports both sizes
         if (int z = a.at(1).i()) SendMessageW(P[a.at(0).i() ? Other() : act].list, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, z * WHEEL_DELTA), 0);
         J r;

@@ -10,6 +10,7 @@ app.command({ title: 'Settings', key: 'Ctrl+,', run: () => { let startup = app.s
     { key: 'checkboxes', label: 'Checkboxes beside files', type: 'check', value: S.get('checkboxes', false) },
     { key: 'gridLines', label: 'Grid lines in details', type: 'check', value: S.get('gridLines', false) },
     { key: 'friendlyDates', label: 'Say Today and Yesterday', type: 'check', value: S.get('friendlyDates', true) },
+    { key: 'hoverInfo', label: 'Show details of the file under the mouse', type: 'check', value: S.get('hoverInfo', true) },
     { key: 'autoThumbs', label: 'Thumbnails for picture folders', type: 'check', value: S.get('autoThumbs', true) },
     { key: 'blankUp', label: 'Double-click a blank spot to go up', type: 'check', value: S.get('blankUp', true) },
     { key: 'console', label: 'Run console programs in here', type: 'check', value: S.get('console', true) },
@@ -24,7 +25,7 @@ app.command({ title: 'Settings', key: 'Ctrl+,', run: () => { let startup = app.s
   ],
   change: (v, p) => {
     const c = v.accent === 'Custom' ? v.custom.trim() : ACCENTS[v.accent];
-    const want = { theme: THEMES[v.theme], checkboxes: v.checkboxes, gridLines: v.gridLines, friendlyDates: v.friendlyDates, autoThumbs: v.autoThumbs, blankUp: v.blankUp, console: v.console, history: v.history, editsChangeDate: v.editsChangeDate, typing: v.typing === 'Filters it' ? 'filter' : 'find', closeToTray: v.closeToTray };
+    const want = { theme: THEMES[v.theme], checkboxes: v.checkboxes, gridLines: v.gridLines, friendlyDates: v.friendlyDates, hoverInfo: v.hoverInfo, autoThumbs: v.autoThumbs, blankUp: v.blankUp, console: v.console, history: v.history, editsChangeDate: v.editsChangeDate, typing: v.typing === 'Filters it' ? 'filter' : 'find', closeToTray: v.closeToTray };
     if (v.editor.trim() !== S.get('editor', '')) S.set('editor', v.editor.trim());
     if (/^#[0-9a-f]{6}$/i.test(c)) want.accent = c;
     Object.keys(want).forEach(k => { if (S.get(k, null) !== want[k]) S.set(k, want[k]); });

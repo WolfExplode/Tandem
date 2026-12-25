@@ -56,12 +56,14 @@ LRESULT CALLBACK ListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     auto activate = [&] { if (act != pi) { Use(pi); Redraw(); SetTimer(wnd, 7, 60, nullptr); PostUI([] { Fire(L"active", A().t().path); }); } if (GetFocus() != h) SetFocus(h); };
     auto scrollTo = [&](int y) { if (edMode == Ed::Rename) EndEdit(true); t.scroll = y; Arrange(p); };
+    if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN || m == WM_LBUTTONDBLCLK) HoverOff();
     switch (m) {
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Buffered(h, dc, [&](HDC d, RECT r) { PaintList(p, d, r); }); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     case WM_SETFOCUS: activate(); return 0;
     case WM_TIMER: StepHud(p); return 0;
     case WM_MOUSEWHEEL: {
+        HoverHide(); H.path.clear();
         int z = GET_WHEEL_DELTA_WPARAM(w);
         if ((w & MK_CONTROL) && DriveTiles(t)) return 0;
         if ((w & MK_CONTROL) && t.thumbs) SetZoom(p, ZoomStep(p.thumbPx, z > 0));
@@ -178,10 +180,11 @@ LRESULT CALLBACK ListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         int v = HitItem(p, q);
+        HoverMove(p, v);
         if (v != p.hot) { p.hot = v; InvalidateRect(h, nullptr, FALSE); TRACKMOUSEEVENT te{ sizeof te, TME_LEAVE, h, 0 }; TrackMouseEvent(&te); }
         return 0;
     }
-    case WM_MOUSELEAVE: p.hot = p.hotCol = -1; p.barHot = false; InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_MOUSELEAVE: HoverLeave(); p.hot = p.hotCol = -1; p.barHot = false; InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_LBUTTONUP:
         if (GetCapture() == h) ReleaseCapture();
         p.colDrag = p.barGrab = -1;
