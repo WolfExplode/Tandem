@@ -128,6 +128,12 @@ vector<Entry> ReadItems(const J& items, const J& names, vector<wstring>& groups)
     }
     return v;
 }
+struct PressCtrl {  // for the tests: as if Ctrl were down
+    BYTE was[256]{};
+    bool on;
+    explicit PressCtrl(bool b) : on(b) { if (on) { GetKeyboardState(was); BYTE k[256]; memcpy(k, was, 256); k[VK_CONTROL] = 0x80; SetKeyboardState(k); } }
+    ~PressCtrl() { if (on) SetKeyboardState(was); }
+};
 J ItemsJ(const Tab& t, int which) {  // everything shown, the files selected, or (2) the items selected
     if (which && which != 2) return SelectedJ(t);
     J r = J::Array();
@@ -685,11 +691,11 @@ J Host(const wstring& op, const J& a) {
     else if (testMode && op == L"test.view") {  // (key) reads a view; (key, "pick" or "tick" or "open" or "menu" or "more", rows, on) acts on it as the mouse would
         PanelView* v = front ? ViewByKey(*front, S0(0)) : nullptr;
         if (!v) return J();
-        if (v->isLive) {  // (key) what the program drew; (key, "drag" or with Shift "light", x, y), (key, "level") for a double-click with Shift and (key, "wheel", n) as the mouse, (key, "press", key code)
+        if (v->isLive) {  // (key) what the program drew; (key, "drag" or with Shift "light", x, y), (key, "level") for a double-click with Shift and (key, "wheel", n) as the mouse, (key, "press", key code, with Ctrl)
             if (S0(1) == L"drag" || S0(1) == L"light") { SendMessageW(v->h, WM_LBUTTONDOWN, MK_LBUTTON | (S0(1) == L"light" ? MK_SHIFT : 0), MAKELPARAM(100, 100)); SendMessageW(v->h, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(100 + a.at(2).i(), 100 + a.at(3).i())); SendMessageW(v->h, WM_LBUTTONUP, 0, 0); }
             if (S0(1) == L"level") SendMessageW(v->h, WM_LBUTTONDBLCLK, MK_LBUTTON | MK_SHIFT, 0);
             if (S0(1) == L"wheel") SendMessageW(v->h, WM_MOUSEWHEEL, MAKEWPARAM(0, a.at(2).i() * WHEEL_DELTA), 0);
-            if (S0(1) == L"press") { SendMessageW(v->h, WM_KEYDOWN, a.at(2).i(), 0); return J(); }
+            if (S0(1) == L"press") { PressCtrl c(a.at(3).b()); SendMessageW(v->h, WM_KEYDOWN, a.at(2).i(), 0); return J(); }
             J r, m = J::Array();
             if (!v->live || v->live->pic.empty()) return r.set(L"w", 0);
             auto& l = *v->live;
@@ -847,7 +853,7 @@ J Host(const wstring& op, const J& a) {
         return r;
     }
     else if (testMode && op == L"test.pipe") return TestPipe();
-    else if (testMode && op == L"test.key") { MSG m{ A().list, WM_KEYDOWN, (WPARAM)a.at(0).i() }; if (!HandleKey(m)) SendMessageW(m.hwnd, m.message, m.wParam, 0); }
+    else if (testMode && op == L"test.key") { PressCtrl c(a.at(1).b()); MSG m{ A().list, WM_KEYDOWN, (WPARAM)a.at(0).i() }; if (!HandleKey(m)) SendMessageW(m.hwnd, m.message, m.wParam, 0); }
     else if (testMode && op == L"test.zoom") {  // turns the wheel with Ctrl held over a pane (0 this one, 1 the other), then reports both sizes
         if (int z = a.at(1).i()) SendMessageW(P[a.at(0).i() ? Other() : act].list, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, z * WHEEL_DELTA), 0);
         J r;

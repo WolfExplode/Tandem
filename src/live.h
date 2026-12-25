@@ -111,7 +111,7 @@ LRESULT LiveProc(ToolPanel& tp, PanelView& v, UINT m, WPARAM w, LPARAM l) {
             if (w == VK_SPACE || w == VK_ESCAPE) { if (!(l & (1 << 30))) ClosePeek(tp); return 0; }
             if (w >= VK_PRIOR && w <= VK_DOWN) return SendMessageW(A().list, m, w, l);  // on to the next file, as the list would
         }
-        if ((w >= 'A' && w <= 'Z') || (w >= '0' && w <= '9')) TellView(tp, v, L"key", {}, J(wstring(1, (wchar_t)w)));
+        if ((w >= 'A' && w <= 'Z') || (w >= '0' && w <= '9')) if (!(l & (1 << 30))) TellView(tp, v, L"key", {}, J((GetKeyState(VK_CONTROL) < 0 ? L"Ctrl+" : L"") + wstring(1, (wchar_t)w)));
         return 0;
     }
     return DefWindowProcW(h, m, w, l);

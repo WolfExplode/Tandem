@@ -21,6 +21,8 @@ const green = (m) => m[1] > m[0] + 40 && m[1] > m[2] + 40, red = (m) => m[0] > m
       app.pane.select(['barrel.obj']); v = await looks(red); ok('follows the selection, and finds a texture that has moved', red(v.middle), v);
       app.pane.select(['plain.obj']); v = await looks(gray); ok('one without textures is gray', gray(v.middle), v);
       app.pane.select(['crate.obj']); await looks(green); app.test('cell', 'plain'); v = await looks(gray); ok('textures can be left out', gray(v.middle), v);
+      const on = () => (app.test('field', 'wires') || {}).on, tabs = app.pane.tabs.length; app.test('key', 87, true); ok('Ctrl+W shows the wireframe', await until(on), app.test('field', 'wires')); app.test('view', 'model', 'press', 87, true); ok('and hides it, with the keyboard in the view', await until(() => !on()) && app.pane.tabs.length === tabs, [on(), app.pane.tabs]);
+      app.test('view', 'model', 'press', 87); await app.sleep(150); ok('W alone does nothing', !on(), on());
       app.pane.select(['zz.txt']); await app.sleep(400); ok('without QuickLook it stays for other files', out().length === 1, out());
       app.test('key', ESC); ok('Esc closes it', await until(() => !out().length), out());
       app.pane.select(['zz.txt']); app.test('key', SPACE); await app.sleep(200); ok('Space on other files is not for the view', !out().length, out());
@@ -41,7 +43,9 @@ while ($true) { $s.WaitForConnection(); $m = $r.ReadLine(); $s.Disconnect(); if 
     });
     await step('docked', async () => {
       app.test('key', SPACE); await looks(green); app.test('tools', 'dock', '3D view'); await until(() => !out().length); const v = await looks(green); ok('it can go in a dock', green(v.middle) && !out().length, v);
-      app.test('key', SPACE); await app.sleep(200); app.test('key', SPACE); await looks(green); ok('and opens there from then on', !out().length && green(seen().middle), out()); app.test('grab', OUT + '\\view3d.png'); app.test('key', SPACE);
+      app.test('key', SPACE); await app.sleep(200); app.test('key', SPACE); await looks(green); ok('and opens there from then on', !out().length && green(seen().middle), out());
+      const on = () => (app.test('field', 'wires') || {}).on, tabs = app.pane.tabs.length; app.pane.go(R, { newTab: true }); await until(() => app.pane.tabs.length === tabs + 1 && app.pane.items.length > 5); app.test('key', 87, true); ok('beside a docked one Ctrl+W closes a tab', await until(() => app.pane.tabs.length === tabs) && !on(), [app.pane.tabs, on()]);
+      app.test('view', 'model', 'press', 87, true); ok('unless the view has the keyboard', await until(on), on()); app.test('view', 'model', 'press', 87, true); await until(() => !on()); app.pane.select(['crate.obj']); app.test('grab', OUT + '\\view3d.png'); app.test('key', SPACE);
     });
     await step('light', async () => {
       const blue = (m) => m[2] > m[0] + 40 && m[2] > m[1] + 40, field = (k) => app.test('field', k) || {}, still = async () => { let was; do { was = seen().sum; await app.sleep(300); } while (seen().sum !== was); return was; };

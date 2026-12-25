@@ -119,6 +119,7 @@ for k in ('dots', 'stripes', 'lines'):
     for n, c in enumerate(((170, 40, 40), (40, 90, 170), (50, 130, 60))): put(f'Alike/{k[0]}/{"abc"[n]}{k}/thing {k} {n}.png', drawn(k, c, n * 2))
 put('Alike/m/Cloth_Color.png', drawn('stripes', (120, 60, 130), 5)); put('Alike/m/Cloth_Normal.png', tone(128, 128, 255)); put('Elsewhere/new.png', drawn('dots', (200, 140, 30), 3)); put('Elsewhere/notes.txt', b'text')
 put('Library/Models/chair.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'); put('Library/sky.hdr', b'#?RADIANCE\n')
+shutil.copytree(os.path.join(root, 'Library'), os.path.join(root, 'LibraryKept'))  # for session.js, as library.js changes files in the other
 put('Assets/Decals/007/decal.blend', b'BLENDER'); put('Assets/.alg_meta/x_normal.png', b'-'); put('Assets/.alg_meta/x_basecolor.png', b'-')
 put('Assets/photo.jpg', tone(30, 120, 200)); put('Assets/readme.txt', b'no')
 # for findpicture.js: scenes full of corners, and cut-outs of them at another size

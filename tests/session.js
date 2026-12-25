@@ -14,7 +14,7 @@ const D = (...a) => app.test('docks', ...a), T = () => app.test('tools'), settle
       D('move', 'bottom', 1, 'middle'); D('group', 'middle', [1, 2, 3], 'Project'); D('pick', 'middle', 2); await settle(); D('pick', 'middle', 0); await settle(); D('move', 'left', 0, 'right'); D('move', 'bottom', 0, 'left'); D('shut', 'right');
       const s = () => app.test('field', 'branch'); D('shut', 'left'); D('pick', 'middle', 3); await app.sleep(1200); ok('Git follows the folder of its group', app.pane.path === F + '\\A' && /second/.test((s() || {}).text), [app.pane.path, s(), D().middle]);
       app.test('grab', OUT + '\\session-group.png'); D('shut', 'left'); await settle();
-      app.test('answer', F + '\\Library'); app.test('command', 'Library'); await settle(); app.test('cell', 'add'); await app.sleep(1500); D('pick', 'middle', 0); await settle(); app.store.set('was', D()); app.store.set('lines', lines); app.store.set('bad', bad); app.store.set('again', true); app.act('restart'); return;
+      app.test('answer', F + '\\LibraryKept'); app.test('command', 'Library'); await settle(); app.test('cell', 'add'); await app.sleep(1500); D('pick', 'middle', 0); await settle(); app.store.set('was', D()); app.store.set('lines', lines); app.store.set('bad', bad); app.store.set('again', true); app.act('restart'); return;
     }
     await app.sleep(1200); app.test('show', 1500, 900); await settle(); const d = D(), was = app.store.get('was', {}), g = app.test('group'); app.test('grab', OUT + '\\session-new.png');
     for (const k of ['middle', 'middle2', 'left', 'right', 'bottom']) ok(k + ' is as it was', ['tabs', 'cur', 'up', 'open', 'size'].every(x => JSON.stringify(d[k][x]) === JSON.stringify(was[k][x])), [d[k], was[k]]);

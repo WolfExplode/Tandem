@@ -43,7 +43,7 @@ const VIEWER = app.env('TANDEM_VIEW3D') || app.dataFolder.replace(/\\[^\\]+\\?$/
 const PICTURES = '*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.tga;*.bmp;*.webp;*.dds;*.psd;*.exr', BESIDE = ['textures', 'texture', 'maps', 'materials', 'images', 'tex'];
 const leaf = (p) => p.slice(p.replace(/\//g, '\\').lastIndexOf('\\') + 1), parent = (p) => p.slice(0, p.lastIndexOf('\\')), low = (p) => p.replace(/\//g, '\\').toLowerCase();
 const stemOf = (p) => leaf(p).replace(/\.[^.]+$/, ''), extOf = (p) => (/\.[^.\\]+$/.exec(p) || [''])[0].toLowerCase();
-let P = null, now = '', mats = [], turn = 0, how = 'ball', wires = false, plain = false;
+let P = null, now = '', mats = [], turn = 0, how = 'ball', wires = false, plain = false, meshy = false;  // meshy: a model is shown, which has wires to see
 let sky = app.store.get('light', ''), behind = app.store.get('backdrop', false), angle = app.store.get('turn', 0), trial = '', skies = [], choosing = false;  // sky: the HDRI that lights it, or '' for the studio; trial: one that is only being looked at
 
 // Of the sizes one HDRI comes in, the smallest that is still sharp enough behind a model
@@ -127,7 +127,7 @@ function show(s) {
   turn++;
   now = s.path; mats = [];
   P.show(['ball', 'sheet'], !!s.maps);
-  P.show(['plain', 'wires'], !s.maps && !s.light);
+  P.show(['plain', 'wires'], meshy = !s.maps && !s.light);
   P.show(['use'], !!s.light);
   trial = s.light ? s.path : '';
   relight();
@@ -191,7 +191,7 @@ function open(s) {
       views: [{ key: 'model', live: true, share: 2, empty: 'Loading\u2026' }, { key: 'lights', share: 1, many: false, hidden: true, empty: 'Nothing found' }],
       change: () => { if (choosing) fillLights(); },
       cell: (k) => { if (!press[k]) return; press[k](); looks(); },
-      view: (what, view, ids, more) => { if (view === 'lights') { if (what === 'pick' && ids.length) { trial = ''; lightWith(ids[0] === 'studio' ? '' : ids[0]); } return; } if (what === 'heard') return heard(more); if (what === 'ended') { say('the view stopped; close it and open it again'); } },
+      view: (what, view, ids, more) => { if (view === 'lights') { if (what === 'pick' && ids.length) { trial = ''; lightWith(ids[0] === 'studio' ? '' : ids[0]); } return; } if (what === 'key') { if (more === 'Ctrl+W') wire(); return; } if (what === 'heard') return heard(more); if (what === 'ended') { say('the view stopped; close it and open it again'); } },
       close: () => { P = null; turn++; now = ''; lit = null; choosing = false; app.store.set('turn', angle); }
     });
     P.live('model', [VIEWER], { PATH: exe.slice(0, exe.lastIndexOf('\\')) + ';' + app.env('PATH') });
@@ -200,6 +200,9 @@ function open(s) {
   }
   show(s);
 }
+// Ctrl+W closes a tab as usual, unless the view is over Tandem or has the keyboard.
+function wire() { if (P && meshy) { press.wires(); looks(); } }
+app.command({ title: 'Wireframe in the 3D view', key: 'Ctrl+W', group: '3D', run: (e) => { if (!P || !P.peeking) return false; if (!e || !e.held) wire(); } });
 const able = () => !!exe && app.exists(VIEWER);
 app.share('model view', (f) => { const s = able() && subject(f); if (s) open(s); return !!s; });
 app.command({ title: 'View in 3D', key: 'Space', group: '3D', run: (e) => {
