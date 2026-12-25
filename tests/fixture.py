@@ -121,3 +121,14 @@ put('Alike/m/Cloth_Color.png', drawn('stripes', (120, 60, 130), 5)); put('Alike/
 put('Library/Models/chair.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'); put('Library/sky.hdr', b'#?RADIANCE\n')
 put('Assets/Decals/007/decal.blend', b'BLENDER'); put('Assets/.alg_meta/x_normal.png', b'-'); put('Assets/.alg_meta/x_basecolor.png', b'-')
 put('Assets/photo.jpg', tone(30, 120, 200)); put('Assets/readme.txt', b'no')
+# for findpicture.js: scenes full of corners, and cut-outs of them at another size
+import random
+def scene(seed):
+    r = random.Random(seed); im = Image.new('RGB', (900, 600), (128, 128, 128)); d = ImageDraw.Draw(im)
+    for _ in range(260):
+        x, y = r.randrange(860), r.randrange(560); d.rectangle((x, y, x + r.randrange(12, 100), y + r.randrange(12, 100)), fill=tuple(r.randrange(256) for _ in range(3)))
+    return im
+def saved(im): b = io.BytesIO(); im.save(b, 'png', compress_level=0); return b.getvalue()
+for n in range(6): put(f'Scenes/{"ab"[n % 2]}/scene {n}.png', saved(scene(n)))
+put('Scenes/private/scene 6.png', saved(scene(6)))
+for n in (3, 6, 9): put(f'Cuts/cut {n}.png', saved(scene(n).crop((430, 150, 730, 390)).resize((210, 168))))
